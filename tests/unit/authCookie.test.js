@@ -91,10 +91,10 @@ describe('B·Cookie 属性（httpOnly 是核心）', () => {
     expect(buildCookieOptions().secure).toBe(true);
   });
 
-  it('path=/ 且带maxAge', () => {
+  it('path=/ 且带maxAge（入参秒 ⇒ Express 毫秒，×1000）', () => {
     const o = buildCookieOptions(1234);
     expect(o.path).toBe('/');
-    expect(o.maxAge).toBe(1234);
+    expect(o.maxAge).toBe(1234000);
   });
 
   it('setAuthCookie 用正确的名字与选项下发', () => {
@@ -108,7 +108,7 @@ describe('B·Cookie 属性（httpOnly 是核心）', () => {
     expect(name).toBe(TOKEN_COOKIE_NAME);
     expect(val).toBe('tok123');
     expect(opts.httpOnly).toBe(true);
-    expect(opts.maxAge).toBe(999);
+    expect(opts.maxAge).toBe(999000);
   });
 
   it('clearAuthCookie 属性与设置时一致（否则浏览器清不掉）', () => {

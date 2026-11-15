@@ -42,7 +42,11 @@ function buildCookieOptions(maxAgeSec = DEFAULT_TOKEN_TTL_SEC) {
     // 生产走 HTTPS 时才加 secure；开发态是 http://localhost，加了浏览器就不带 Cookie 了
     secure: isProd,
     path: "/",
-    maxAge: maxAgeSec,
+    // 🔄 单位修复（同步自 feat 35fae48「认证Cookie秒改毫秒」，2026-11-15 生产实证）：
+    //    Express 的 maxAge 单位是**毫秒**；此处入参是秒（DEFAULT_TOKEN_TTL_SEC=7d 的秒数），
+    //    不乘 1000 时 604800 秒会被当成 604800 毫秒 ⇒ Cookie 实际只活 ~10 分钟，
+    //    表现为「登录后过一会儿再打开浏览器就被踢回登录页」（APP 走 Bearer 不受影响）。
+    maxAge: maxAgeSec * 1000,
   };
 }
 
