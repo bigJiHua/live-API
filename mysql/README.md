@@ -80,6 +80,7 @@
 | `015_card_repay_account_id_nullable.sql` | card_repay.account_id 允许 NULL（本卡还款） |
 | `016_credit_pool_credit_report_merged.sql` | card_credit_pool 新增 `credit_report_merged` 信报合一标记（开启后支持合并还款） |
 | `017_consolidated_20261018.sql` | 合并原 017/018/20261013：device_crypto.aes_key varchar(64)→varchar(191) + work_salary/bus_fund_history 唯一键（含自动清重）+ sys_attachment.file_hash |
+| `018_card_log_change_detail.sql` | card_log 新增 `change_detail` 字段变更明细列 + `idx_user_card` 查询索引 |
 
 > 以上迁移变更均已合入 `live.sql`，新环境直接导入 `live.sql` 即可。迁移脚本对已升级环境为幂等（重复执行自动跳过）。
 >

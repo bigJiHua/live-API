@@ -41,11 +41,14 @@ class DebitAccount {
     let finalAccountType = '';
     if (cardId && cardId !== 'xxxx' && cardId !== 'yyyy') {
       const [cardRows] = await executor.execute(
-        'SELECT card_type FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0',
+        'SELECT card_type, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0',
         [cardId, userId]
       );
       if (!cardRows[0]) {
         throw new Error('卡片不存在或无权访问');
+      }
+      if (cardRows[0].status === '注销') {
+        throw new Error('该卡片已注销，不能新增流水');
       }
       finalAccountType = cardRows[0].card_type;
     }
@@ -263,10 +266,13 @@ class DebitAccount {
       await conn.beginTransaction();
 
       // 锁目标卡（新卡）+ 旧卡（换卡场景），串行化并发
-      await conn.execute(
-        'SELECT id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
+      const [targetRows] = await conn.execute(
+        'SELECT id, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
         [targetCardId, userId]
       );
+      if (targetRows[0]?.status === '注销' && targetCardId !== oldRecord.card_id) {
+        throw new Error('目标卡片已注销，不能将流水改到此卡');
+      }
       if (oldRecord.card_id && oldRecord.card_id !== targetCardId) {
         await conn.execute(
           'SELECT id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',

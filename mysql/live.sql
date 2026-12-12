@@ -339,8 +339,10 @@ CREATE TABLE IF NOT EXISTS `card_log` (
   `operate_type` varchar(20) NOT NULL COMMENT '操作类型 新增/编辑/删除/还款',
   `operate_time` varchar(20) NOT NULL COMMENT '操作时间',
   `operate_ip` varchar(50) DEFAULT NULL COMMENT '操作IP',
+  `change_detail` json DEFAULT NULL COMMENT '字段变更明细JSON [{field,label,old,new}]',
   `is_deleted` tinyint(4) DEFAULT '0' COMMENT '是否删除',
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_user_card` (`user_id`,`card_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC COMMENT='卡片操作日志';
 
 -- --------------------------------------------------------

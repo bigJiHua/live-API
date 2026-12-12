@@ -22,6 +22,19 @@ router.put('/pool/:id', cardController.updatePool);
 router.delete('/pool/:id', pinLockGuard, cardController.deletePool);
 router.post('/pool/assign', cardController.assignCardPool);
 
+// 卡片操作日志（cardId 可选，通用日志入口）
+router.get('/logs', cardController.getLogs);
+
+// 已删卡片与流水明细（数据管理；必须在 /:id 之前）
+router.get('/deleted', cardController.getDeletedCards);
+router.get('/deleted/:id/flows', cardController.getDeletedCardFlows);
+
+// 卡片重点字段变更记录（编辑页展示最新 N 条）
+router.get('/:id/log-changes', cardController.getImportantChanges);
+
+// 注销卡片（敏感操作，需 PIN）
+router.post('/:id/cancel', pinLockGuard, cardController.cancel);
+
 // 获取单个卡片详情
 router.get('/:id', cardController.getById);
 

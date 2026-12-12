@@ -51,9 +51,12 @@ class CreditAccount {
     let finalAccountType = '';
     if (cardId) {
       const [cardRows] = await db.execute(
-        'SELECT card_type FROM card_base WHERE id = ? AND is_deleted = 0',
+        'SELECT card_type, status FROM card_base WHERE id = ? AND is_deleted = 0',
         [cardId]
       );
+      if (cardRows[0]?.status === '注销') {
+        throw new Error('该卡片已注销，不能新增流水');
+      }
       if (cardRows[0]?.card_type) {
         finalAccountType = cardRows[0].card_type;
       }
@@ -272,10 +275,13 @@ class CreditAccount {
 
         // H9：锁目标卡（可能为新卡）+ 若为共享池则锁池行，串行化并发
         const [lockedCard] = await conn.execute(
-          'SELECT id, share_pool_id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
+          'SELECT id, share_pool_id, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
           [targetCardId, userId]
         );
         if (!lockedCard[0]) throw new Error('卡片不存在');
+        if (lockedCard[0].status === '注销' && targetCardId !== oldRecord.card_id) {
+          throw new Error('目标卡片已注销，不能将流水改到此卡');
+        }
         if (lockedCard[0].share_pool_id) {
           await conn.execute(
             'SELECT id FROM card_credit_pool WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
