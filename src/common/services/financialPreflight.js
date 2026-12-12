@@ -77,8 +77,17 @@ function cardEvidence(card) { return [card.id,card.card_type,card.currency,card.
   card.credit_limit,card.temp_limit,card.bill_day,card.repay_day,card.update_time]; }
 
 async function creditAvailable(executor,userId,card,result,options) {
-  const cards=await rows(executor,`SELECT id,card_type,currency,status,share_pool_id,credit_limit,temp_limit,bill_day,repay_day,update_time
-    FROM card_base WHERE user_id = ? AND card_type = 'credit' AND is_deleted = 0 ORDER BY id LIMIT ${MAX_CREDIT_CARDS+1}`,[userId]);
+  // 2026-11-23（负责人实机）：核验范围 = 「被使用的卡 + 与它共享额度池的卡」。
+  // 旧口径扫描用户**全部**信用卡：真实数据 20 张信用卡里有 4 张外币卡（currency=USD），
+  // 只要任何一张配置不符合 CNY 口径，用户**所有** CNY 信用卡消费都会被 CREDIT_CONFIG_INVALID
+  // 挡死（实机：建行正青春 1016 配置完好，仍被无关外币卡连坐）。
+  // 且项目口径本来就是「不同币种不能直接相加」——把外币卡额度并进同一组核验本身就是错的。
+  // 共享额度池的成员必须一起核验（池内其它卡的占用会吃掉本卡可用额度）。
+  const poolId = card.share_pool_id || null;
+  const cards = await rows(executor,`SELECT id,card_type,currency,status,share_pool_id,credit_limit,temp_limit,bill_day,repay_day,update_time
+    FROM card_base WHERE user_id = ? AND card_type = 'credit' AND is_deleted = 0
+      AND (id = ? ${poolId ? 'OR share_pool_id = ?' : ''}) ORDER BY id LIMIT ${MAX_CREDIT_CARDS+1}`,
+    poolId ? [userId, card.id, poolId] : [userId, card.id]);
   if (!cards.length || cards.length>MAX_CREDIT_CARDS) return stop(result,'CREDIT_SOURCE_TOO_LARGE','信用账户范围不完整，无法可靠核验');
   if (!cards.some(item=>item.id===card.id)) return stop(result,'CREDIT_GROUP_MISSING','信用账户分组缺失，无法可靠核验');
   const source=[cards.map(cardEvidence)];
@@ -89,7 +98,9 @@ async function creditAvailable(executor,userId,card,result,options) {
       decimalUnits(member.temp_limit,2,{nonNegative:true})===null || !Number.isInteger(Number(member.bill_day)) ||
       Number(member.bill_day)<1 || Number(member.bill_day)>31 || !Number.isInteger(Number(member.repay_day)) ||
       Number(member.repay_day)<1 || Number(member.repay_day)>31)
-      return stop(result,'CREDIT_CONFIG_INVALID','信用账户额度、币种或账期配置异常，无法可靠核验');
+      return stop(result,'CREDIT_CONFIG_INVALID', member.id===card.id
+        ? '这张信用卡的额度、币种或账期配置不完整，请先在卡片入口补齐'
+        : '信用账户额度、币种或账期配置异常，无法可靠核验');
     if (member.share_pool_id && !pools.has(member.share_pool_id)) {
       const poolRows=await rows(executor,`SELECT id,currency,total_credit_limit,total_temp_limit,update_time
         FROM card_credit_pool WHERE user_id = ? AND id = ? AND is_deleted = 0 LIMIT 1`,[userId,member.share_pool_id]);

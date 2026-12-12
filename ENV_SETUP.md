@@ -46,9 +46,98 @@ npm run dev               # 启动时自动检查配置，再进行正常初始�
 
 用户在「聊天设置 → AI 连接设置」填写接入商地址、模型和 Key，加密保存到 `ai_provider_profile`。旧 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL` 不用于用户聊天；仅复制这些旧 env 值不能完成 AI 配置。
 
-额度、输出 Token、供应商超时、单轮超时：**本人设置 > 数据库 ai_config > env 回退**。模板中的回退值不等于已部署站点的实际额度；接手时需保留数据库配置。
+额度、模型/工具次数、输出 Token、供应商超时、单轮超时：**本人设置 > 数据库 ai_config > env 回退**。模板中的回退值不等于已部署站点的实际额度；接手时需保留数据库配置。
+
+2026-11-14 新增 `AI_V3_MAX_PROVIDER_CALLS`（可选，默认5，整数1～20）与 `AI_V3_MAX_TOOL_CALLS`（可选，默认8，整数1～50）；在「额度与超时」按本人保存，后续请求生效，模型设1直接最终化不能先取数。已有库应用 `mysql/migrations/018_consolidated_20261212.sql` 的 021 段；`INIT_SKIP=true` 时可定向执行 `node tools/ai-budget-settings-migrate.js <明确开发数据库名> --turn-call-limits`，只升级这两项，不需要为了本次更新启动无关迁移。新库结构已经包含两项。不能通过跳过环境校验解决模板遗漏；新增 env 名称必须同步 `.env.example`。
 
 联网搜索的 `AI_SEARCH_BASE_URL/API_KEY/PROVIDER` 为可选站点代配，三项同时填写或全部留空；DeepSeek/智谱聊天连接可复用用户 Key，仍需用户明确开启并授权。`AI_SEARCH_ENGINE` 仅用于智谱。邮件 `EMAIL_*`、地图 `AMAP_KEY`/`IPINFO_TOKEN` 等服务配置可在基础启动后填写，未配置会影响对应功能。
+
+## 环境配置模板的编排与必填口径（2026-11-20）
+
+`.env` 与 `.env.example` 按同一顺序分 9 组编排，逐键一行作用说明：
+
+| 组 | 内容 | 必填口径 |
+|---|---|---|
+| 1 | 启动门禁与初始化（`ENV_CHECK_SKIP` / `INIT_*`） | `INIT_ENABLE=true` 时 `INIT_ADMIN_*` 必填且密码非占位 |
+| 2 | 服务器与网络（`NODE_ENV` / `PORT` / `FRONTEND_URL` / `TRUST_PROXY_HOPS`） | `NODE_ENV`、`PORT`、`FRONTEND_URL` 必填 |
+| 3 | 数据库 · 业务主库（`DB_*`） | `DB_HOST/PORT/USER/NAME` 必填；`DB_PASSWORD` 可空 |
+| 4 | 会话、令牌与字段加密（`JWT_*` / `SESSION_SECRET` / `*_SECRET` / `RSA_KEY_FILE`） | `JWT_SECRET` 必填；生产须 ≥32 位随机串 |
+| 5 | 邮件（`EMAIL_*`） | 可选；不填仅相关功能不可用 |
+| 6 | 地图与 IP 定位（`AMAP_KEY` / `IPINFO_TOKEN`） | 可选 |
+| 7 | AI 接入（开关、凭据、只读数据源、预算超时、可选能力） | `AI_MODE=deepseek` 时 `AI_DB_*` 五项必填，且 `AI_DB_NAME` 必须等于 `DB_NAME` |
+| 8 | 安全与风控（nonce / PIN / APP 签名 / CORS / 会话时长） | 全部可选，有安全默认值 |
+| 9 | 其它可选槽位（分享跳转、分期扫描、历史兼容） | 全部可选 |
+
+模板头部图例：`*`=必填（缺失则 `env-check` 报错、启动被拦）、`★`=生产必填（占位或不足 32 位随机串 → 生产拒绝启动）、留空=可选、条件必填=按开关触发。
+
+守则：
+
+- **真实密钥只放 `.env`**（已被 `api/.gitignore` 排除），模板里只留占位符；`node tools/env-check.js --example` 会校验模板是否覆盖源码用到的全部环境变量键（当前 88 个全覆盖）。
+- 改完 `.env` **必须重启 API**：这些常量在进程启动时读取一次。
+- `ENV_CHECK_SKIP=true` 会让启动闸门失效（配置错误被静默放过），只在排障时临时开；修好后改回 `false`。
+- 密钥类变量不要复用同一字符串：`JWT_SECRET`（令牌）、`SHARE_TOKEN_SECRET`（分享链接，改了旧链接全失效）、`FIELD_ENCRYPT_KEY`（库内密文，改了要重握手）各自独立生成。
+
+## AI 只读账号供给工具
+
+**唯一性契约（2026-11-21）**：`AI_DB_USER` 是本项目**有且只有一个**的 AI 读账号，约定以 `ai` 开头（现网 `ai_readonly`）。
+引导/配置检查/供给工具统一按同一契约判定：账号**不存在才建号**（且只建运行时来源 host 一个），已存在则绝不重复 CREATE，
+只用 `.env` 的 `AI_DB_PASSWORD` 实连校验（MySQL 密码单向哈希不可反读，通过即视为账密已对齐；对不上时指路 rotate）。
+
+`AI_DB_USER` 必须是**独立只读账号**，不能是 root 或业务可写账号。运行期还有系统设置里的**站点总开关**（`ai_config.mode`，动态免重启）：它只能把已启用的部署关掉，不能越过 `AI_MODE=disabled` 环境总闸。账号与密码的产生、授权、轮换和回收由 `tools/ai-db-account-provision.js` 承担（2026-11-20 起，不再手工建号）；**也可以让程序在启动时自动完成**（见下一节）。
+
+### 自动引导（一次性管理员凭据）
+
+不想手工敲命令时：在 `.env` 里临时填一次数据库管理员凭据，**重启 API** 即可。
+
+```ini
+# === AI_DB_ROOT bootstrap begin ===
+AI_DB_ROOT_USER=root
+AI_DB_ROOT_PASSWORD=你的管理员密码
+# === AI_DB_ROOT bootstrap end ===
+```
+
+程序启动时的判定与行为：
+
+| 情况 | 行为 |
+|---|---|
+| 只读账号已就绪（18 张业务表可读 + 5 张敏感表不可读） | 完全跳过（幂等），日志打印「AI 只读账号已就绪（跳过引导）」 |
+| 不就绪 + 填了上面两项 | 自动建号 → 授 18 张业务表 SELECT → 用只读凭据实连验证 → **验证通过后自动把上面整段从 `.env` 删除**（并从进程环境清除），此后 `.env` 只留小权限只读凭据 |
+| 不就绪 + 没填 | 只告警并给出修复命令，**不阻塞启动**（AI 查询会失败，站点其它功能正常） |
+| 填了但引导失败（管理员密码错、权限不足等） | **拒绝启动**（fail-fast），错误信息带修复建议；不会改动任何已存在的账号 |
+
+要点：
+
+- 只读账号密码就是 `.env` 里已有的 `AI_DB_PASSWORD`，程序不生成、不打印任何密码。
+- 账号已存在时**只补授权，绝不改它的密码**（避免覆盖运维改过的口令）。
+- 授权范围固定为 18 张业务表的 SELECT（清单单一来源：`src/common/config/aiReadTables.js`），认证/设备/PII/附件表一律不可读。
+- 管理员凭据只在首次引导那一次存在于 `.env`；账号日后被误删时，按上面这段写回再重启即可重新引导。
+- 生产环境 `DB_*` 多为最小权限账号（无 CREATE USER/GRANT）→ 引导会 fail-fast；生产可改用 `tools/ai-db-account-provision.js apply` 显式执行。
+
+### 手动供给工具（等价能力，供 CI/生产显式执行）
+
+```powershell
+# 只读盘点：账号是否存在、18 张业务表白名单缺口、其它库上的冗余授权
+node tools/ai-db-account-provision.js plan
+
+# 建号（不存在时）+ 授 18 张业务表 SELECT + 实连验证（敏感表必须被拒）
+# 密码来源二选一：--password-env=<环境变量名> 或 --generate（本地随机生成，仅打印一次）
+$env:AI_DB_PASSWORD = '<你的强密码>'
+node tools/ai-db-account-provision.js apply --password-env=AI_DB_PASSWORD
+
+# 轮换密码：新密码只打印一次，须同步 .env 的 AI_DB_PASSWORD 并重启 API
+node tools/ai-db-account-provision.js rotate --generate
+
+# 回收目标库以外的冗余授权（默认 dry-run，只打印；加 --apply 才执行）
+node tools/ai-db-account-provision.js prune --apply
+```
+
+约束：
+
+- 目标库必须与 `DB_NAME` 同一账本（与 `env:check` 同一口径），否则拒绝执行。
+- 密码只允许来自环境变量、`--generate` 或交互式输入，**不接受命令行明文**；工具不写 `.env`、不落盘密码。
+- `--host` 拒绝 `%`；`--role=writer` 必须显式给 `--write-db` 与 `--write-tables`（逐表，不授库级通配），默认只读。
+- 工具只做 `CREATE USER` / `ALTER USER` / `GRANT` / `REVOKE`，不触碰业务表数据。
+- 删库不会自动回收授权（MySQL 行为），删库后须跑一次 `prune --apply` 清理孤儿授权。
 
 ## 与 Web、生产配置对齐
 

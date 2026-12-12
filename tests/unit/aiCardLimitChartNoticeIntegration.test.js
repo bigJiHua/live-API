@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture,final,calls} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const paid=require('../fixtures/aiCardLimitBasisPaidRegression.json');
 const {capture,extracted}=paid;
 const raw=JSON.parse(extracted.providers.at(-1).content),dataset=capture.payload.data.datasets[0],mode='production',reports=[];
@@ -32,7 +33,7 @@ test.each([false,true])('actual service replays captured C06 final JSON and pres
   basisPreserved:result.answer.includes(note),originalFailurePreserved:capture.status==='failed'});
 });
 test('invalid chart query identity is rejected and never persisted',async()=>{const {f,message}=setup({wrongId:true});
- await expect(f.send(message)).rejects.toMatchObject({code:'AI_CHART_INVALID'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();});
+ await expect(f.send(message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();});
 test('actual mismatched tool scope is rejected before a result or notice can be persisted',async()=>{const {f,message}=setup({wrongScope:true});
  await expect(f.send(message)).rejects.toMatchObject({code:'AI_PREVIEW_INVALID'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();});
 test('actual target replaces a negated model basis without retaining a contradictory sentence',async()=>{
@@ -72,5 +73,5 @@ test('shared final assembly keeps grounded finance monthly completion unchanged'
  reports.push({groundedFinance:true,mode,providerFixtureCalls:f.provider.mock.calls.length,answer:result.answer});
 });
 afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
- expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+ expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

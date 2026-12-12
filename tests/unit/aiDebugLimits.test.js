@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(), getConnection: jest.fn() }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
 const { requestLimits } = require('../../src/modules/ai/service');
-const { turnTimeoutMs } = require('../../src/modules/ai/service/v3Service');
+const { turnTimeoutMs } = require('../../src/modules/ai/service/orchestration/v3Service');
 
 test('production defaults to six admissions per minute while development keeps its existing budget', () => {
   const defaults = { maxRequests: 30, windowMs: 60000, maxConcurrent: 1, queueWaitMs: 30000, maxQueued: 8 };

@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live database forbidden'); }), getConnection: jest.fn(() => { throw Error('Live database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Live provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Live provider forbidden'); }) }));
 const fs = require('fs'), path = require('path');
 const { fixture, final, calls, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
 const spec = {
@@ -56,7 +56,7 @@ test('production X12 reads the entire explicit August same-day comparison and cl
   expect(result.answer).toMatch(/币种.*未确认/); expect(result.answer).toMatch(/不能/);
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
   if (process.env.AI_X12_REPORT) fs.writeFileSync(process.env.AI_X12_REPORT, JSON.stringify({ at: new Date().toISOString(), spec,
     queryArgs, result, providerCallsAdded: 0, databaseCalls: 0, productionChanges: 0, mainStateWrites: 0, passed: true }, null, 2) + '\n');
 });

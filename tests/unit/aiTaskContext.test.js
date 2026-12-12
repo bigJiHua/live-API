@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
-const { buildTaskContext, sanitizeTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryContext, resolveQueryArgs, extractComparisonScopes } = require('../../src/modules/ai/service/queryContext');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+const { buildTaskContext, sanitizeTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryContext, resolveQueryArgs, extractComparisonScopes } = require('../../src/modules/ai/service/query/queryContext');
 const today = '2026-11-08';
 const build = (message, rest = {}) => buildTaskContext({ message, today, ...rest });
 
@@ -167,4 +167,20 @@ test('budget and card followups retain the full stated date range', () => {
   const previous = build('查看2026年5月1日至8月31日信用卡还款历史。');
   expect(build('延续刚才这个查询，日期范围不变，清空文字筛选，改为只展示1条。', { previous }))
     .toMatchObject({ subject: 'cards', metric: 'card-repayments', scope: previous.scope });
+});
+
+// 2026-11-21（7f79d795 复现）：「那就把两只小鸭 6 块钱，工商银行借记卡分类选择购物吧」——
+// 用户省略「买/花」动词、方向语义落在「购物」上，此前 isNewTransactionStatement 方向词表
+// 无「购」→ 判 chat → transaction-intent 门（金额来源轮须 record）整轮拒绝草稿，
+// 用户选卡后被反复追问（AI_VALIDATION_EXHAUSTED ×3）。方向词表补「购」后判 record，
+// softContinuation（金额来源轮 buildTaskContext=record）放行 proposal。
+test('an imperative booking sentence with an omitted verb still counts as a record turn', () => {
+  expect(build('那就把两只小鸭 6 块钱，工商银行借记卡分类选择购物吧'))
+    .toMatchObject({ mode: 'record', subject: 'finance', metric: null });
+  expect(build('双十一购入 500 元基金')).toMatchObject({ mode: 'record', subject: 'finance' });
+});
+
+test('query-shaped imperative sentences never flip to record via the same word', () => {
+  expect(build('把上月支出按日排序').mode).toBe('chat');
+  expect(build('把 100 元的东西查一下').mode).toBe('chat');
 });

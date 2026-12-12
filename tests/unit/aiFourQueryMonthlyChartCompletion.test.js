@@ -1,5 +1,5 @@
-const gate=require('../../src/modules/ai/service/queryEvidenceGate');
-const {buildQueryTaskBindings}=require('../../src/modules/ai/service/queryTaskBindings');
+const gate=require('../../src/modules/ai/service/claims/queryEvidenceGate');
+const {buildQueryTaskBindings}=require('../../src/modules/ai/service/query/queryTaskBindings');
 const paid=require('../fixtures/aiFourQueryMonthlyChartPaidRegression.json');
 const mode='production',reports=[];
 function input(){
@@ -12,7 +12,7 @@ const dataset=(x,id)=>x.datasets.find(d=>d.datasetId===id),task=(x,id)=>x.bindin
 test('the exact captured four query goals are proved before closing the sole monthly chart',()=>{
  const x=input();expect(x.bindings.map(b=>b.taskContext)).toEqual(paid.taskInput.currentTasks);
  expect(x.goals.every(g=>gate.goalDataset(g,x.datasets,x.queryInputs,x.today))).toBe(true);
- expect(gate.knownMonthlyFinanceChart(null,x.goals,x.datasets,x.queryInputs,x.today)).toMatchObject({datasetId:'finance-monthly',xKey:'month',yKeys:['income','expense']});
+ expect(gate.knownFinanceChart(null,x.goals,x.datasets,x.queryInputs,x.today)).toMatchObject({datasetId:'finance-monthly',xKey:'month',yKeys:['income','expense']});
  expect(task(x,'finance-monthly').comparisonScopes).toEqual([task(x,'finance-monthly').scope]);
  expect(gate.explicitQueriesComplete(x)).toBe(true);reports.push({capturedGoals:4,mode,complete:gate.explicitQueriesComplete(x)});
 });

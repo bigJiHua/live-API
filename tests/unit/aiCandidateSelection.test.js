@@ -1,10 +1,10 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
 const { explicitUniqueAccountSelection, accountSelectionUtterances, isRejectedAccountSelection,
-  statedCardTypes } = require('../../src/modules/ai/service/candidateSelection');
-const { isExplicitSelectedAccount } = require('../../src/modules/ai/service/pendingTransactions');
-const { validateTool, selectSnapshot } = require('../../src/modules/ai/service/v3Tools');
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
+  statedCardTypes } = require('../../src/modules/ai/service/business/candidateSelection');
+const { isExplicitSelectedAccount } = require('../../src/modules/ai/service/business/pendingTransactions');
+const { validateTool, selectSnapshot, choiceCoverage } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
 const scope = { domains: ['finance'], startDate: '2026-11-08', endDate: '2026-11-08' };
 const asOf = '2026-11-08T12:54:06Z';
 const cards = [{ id: 'ag-debit', name: '主刷卡', bankName: '农业银行', type: 'debit', cardType: 'debit', tail: '7476' },
@@ -13,10 +13,28 @@ const cards = [{ id: 'ag-debit', name: '主刷卡', bankName: '农业银行', ty
 const rawChoices = () => ({ scope, datasets: [], choices: { cards, categories: [
   { id: 'food', name: '买菜', type: 'expense' }, { id: 'transport', name: '交通', type: 'expense' },
   { id: 'salary', name: '工资', type: 'income' }] }, asOf });
+
+// 2026-11-22（负责人指示"必须开放全量、让模型自己选范围"）：候选可按 offset 翻页，
+// 第 58 张也能取到；回执里的 totalCount 告诉模型一共多少条、要不要继续翻。
+test('候选可按 offset 翻页：第 58 张取得到，回执给出过滤后的总条数', () => {
+  const many = Array.from({ length: 300 }, (_, index) => ({ id: `c${index}`, name: `中国工商银行·信用卡·尾号${1000 + index}`,
+    type: 'credit', cardType: 'credit', bankName: '中国工商银行', tail: String(1000 + index) }));
+  const raw = { scope, datasets: [], choices: { cards: many, categories: [] }, asOf };
+  const args = validateTool('list_choices', { domain: 'finance', group: 'cards', offset: 57, limit: 1 }, '2026-11-08');
+  const selected = selectSnapshot('list_choices', args, raw);
+  expect(selected.choices.cards).toHaveLength(1);
+  expect(selected.choices.cards[0].id).toBe('c57');
+  expect(selected.choiceCoverage.cards).toMatchObject({ total: 300, returned: 1, truncated: true });
+  // 收窄优先：能按尾号一次命中就不必翻页
+  const narrowed = validateTool('list_choices', { domain: 'finance', group: 'cards', filter: '尾号1057' }, '2026-11-08');
+  const hit = selectSnapshot('list_choices', narrowed, raw);
+  expect(hit.choices.cards.map(row => row.id)).toEqual(['c57']);
+  expect(hit.choiceCoverage.cards.total).toBe(1);
+});
+
 test.each(['农业银行借记卡', '用农行储蓄卡付的', '中国农业银行借记卡'])('bank and type uniquely identify the owner account: %s', message => {
   expect(explicitUniqueAccountSelection(cards[0], cards, [message])).toBe(true);
-});
-test.each(['农业银行卡', '用银行卡付的', '不是用农业银行借记卡', '农业银行信用卡', '农业银行借记卡或兴业银行借记卡'])
+});test.each(['农业银行卡', '用银行卡付的', '不是用农业银行借记卡', '农业银行信用卡', '农业银行借记卡或兴业银行借记卡'])
   ('bank alone, conflicting type/bank and negation never select an account: %s', message => {
     expect(explicitUniqueAccountSelection(cards[0], cards, [message])).toBe(false);
   });

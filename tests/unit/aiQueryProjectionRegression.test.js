@@ -3,8 +3,8 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('query projection regressions must not obtain a connection'); }),
 }));
 
-const { selectSnapshot } = require('../../src/modules/ai/service/v3Tools');
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { selectSnapshot } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 const db = require('../../src/common/config/db');
 
 afterEach(() => {

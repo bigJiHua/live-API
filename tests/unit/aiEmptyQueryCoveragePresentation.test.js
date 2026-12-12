@@ -1,17 +1,17 @@
 // Final presentation through the actual V3 service; public DB/provider are fail closed.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }), getConnection: jest.fn(() => { throw new Error('Public DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { hasProvenEmptyQuery, readableQueryProse, queryCoverageProse } = require('../../src/modules/ai/service/queryCoverageProse');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { hasProvenEmptyQuery, readableQueryProse, queryCoverageProse } = require('../../src/modules/ai/service/query/queryCoverageProse');
 const crypto = require('crypto');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/v3Evidence');
-const { validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/v3Schema');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/queryContext');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/claims/v3Evidence');
+const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/orchestration/v3Schema');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/query/queryContext');
 const id = () => crypto.randomUUID();
 const now = () => new Date('2026-11-07T04:00:00Z');
 const final = output => ({ role: 'assistant', content: JSON.stringify({ answer: '请核对', proposal: null, ...output }) });

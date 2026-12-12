@@ -1,13 +1,17 @@
 // 1. 环境变量必须最先加载
 require("dotenv").config();
 
-// Direct node/nodemon starts both validate configuration; imports in tests remain isolated.
+// Direct node starts validate configuration; imports in tests remain isolated.
 if (require.main === module) {
-  const { inspectEnvironment, templateIssues } = require('./tools/env-check');
-  const { errors, warnings } = inspectEnvironment(process.env);
-  errors.push(...templateIssues());
-  for (const warning of warnings) console.warn(`[env] 提示：${warning}`);
-  if (errors.length) throw new Error(`[env] 配置检查失败：\n${errors.join('\n')}\n请按 ENV_SETUP.md 配置后重试。`);
+  if (process.env.ENV_CHECK_SKIP === 'true') {
+    console.warn('[env] ENV_CHECK_SKIP=true：本次启动已临时跳过配置检查。');
+  } else {
+    const { inspectEnvironment, templateIssues } = require('./tools/env-check');
+    const { errors, warnings } = inspectEnvironment(process.env);
+    errors.push(...templateIssues());
+    for (const warning of warnings) console.warn(`[env] 提示：${warning}`);
+    if (errors.length) throw new Error(`[env] 配置检查失败：\n${errors.join('\n')}\n请按 ENV_SETUP.md 配置后重试。`);
+  }
 }
 
 /* ================== 启动期密钥自检 ==================
@@ -274,6 +278,22 @@ if (require.main === module) {
     } catch (err) {
       console.error(`❌ 数据库连接失败: ${err.message}`);
       console.error(`   目标: ${dbConfig.user}@${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`);
+    }
+
+    // AI 只读账号引导：一次性管理员凭据 → 自动建号 + 授 18 张业务表 → 验证 → 从 .env 删掉凭据。
+    // 不提供管理员凭据时只读账号已就绪则完全跳过；不可用则只告警（不阻塞整站）。
+    try {
+      const { ensureAiReadAccount } = require("./src/common/config/aiDbAccount");
+      const aiDb = await ensureAiReadAccount(process.env);
+      if (aiDb.status === "provisioned") {
+        console.log(`🗄️  AI 只读账号已就绪（${(aiDb.hosts || []).join(", ")}，${aiDb.grantedTables} 张业务表）`);
+      } else if (aiDb.status === "already-provisioned") {
+        console.log("🗄️  AI 只读账号已就绪（跳过引导）");
+      }
+    } catch (err) {
+      // 管理员凭据已提供却引导失败 → fail-fast，不带病启动
+      console.error(`❌ AI 只读账号引导失败：${err.message}`);
+      throw err;
     }
 
     // 初始化系统（始终执行：日常启动跑增量迁移，INIT_ENABLE=true 时走全量备份+同步）

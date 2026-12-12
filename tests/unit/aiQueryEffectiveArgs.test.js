@@ -1,4 +1,4 @@
-const { queryEffectiveArgs } = require('../../src/modules/ai/service/queryEffectiveArgs');
+const { queryEffectiveArgs } = require('../../src/modules/ai/service/query/queryEffectiveArgs');
 
 const range = { startDate: '2026-06-01', endDate: '2026-06-30' };
 const queryId = 'q_0123456789abcdef01234567';

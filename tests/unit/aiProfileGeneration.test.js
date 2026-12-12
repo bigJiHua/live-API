@@ -1,10 +1,10 @@
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
-const { createProfileGenerationService, blockedBySuppression, PROFILE_SCHEMA, PROFILE_PROMPT, LIMITS } = require('../../src/modules/ai/service/profileGeneration');
-const { createPersonalizationStore } = require('../../src/modules/ai/service/personalizationStore');
-const { adaptChatRequest } = require('../../src/modules/ai/service/providerCapabilities');
-const { estimateTokens } = require('../../src/modules/ai/service/modelContext');
+const { createProfileGenerationService, blockedBySuppression, PROFILE_SCHEMA, PROFILE_PROMPT, LIMITS } = require('../../src/modules/ai/service/memory/profileGeneration');
+const { createPersonalizationStore } = require('../../src/modules/ai/service/memory/personalizationStore');
+const { adaptChatRequest } = require('../../src/modules/ai/service/core/providerCapabilities');
+const { estimateTokens } = require('../../src/modules/ai/service/orchestration/modelContext');
 
 const revision = 'a'.repeat(64), updatedRevision = 'b'.repeat(64);
 const now = () => new Date('2026-11-12T07:00:00.000Z');
@@ -207,7 +207,7 @@ test('budget denial prevents provider calls and profile writes', async () => {
 });
 
 test('generated profile persists in the shared store and user deletion blocks rephrased regeneration', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-profile-generation-'));
+  const root = await fs.mkdtemp(path.join(tempRoot, 'ai-profile-generation-'));
   try {
     const store = createPersonalizationStore({ root, now });
     const f = fixture();
@@ -221,7 +221,10 @@ test('generated profile persists in the shared store and user deletion blocks re
     const rebuilt = await service.generate(user, { expectedRevision: deleted.revision, mode: 'rebuild' });
     expect(rebuilt.profile.items).toEqual([]);
     expect(rebuilt.profile.historyCursor).toBe(9);
-  } finally { await fs.rm(root, { recursive: true, force: true }); }
+  } finally {
+    if (path.dirname(path.resolve(root)) !== path.resolve(tempRoot) || !path.basename(root).startsWith('ai-profile-generation-')) throw new Error('Unsafe cleanup');
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 test('changing model connection during generation prevents a stale provider result from being saved', async () => {
@@ -476,7 +479,7 @@ test('bounded rebuild uses recent history, rewinds the cursor and retains unexam
 });
 
 test('shared persistence permits trusted rebuild cursor rewind and subsequent incremental processing', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-profile-rebuild-'));
+  const root = await fs.mkdtemp(path.join(tempRoot, 'ai-profile-rebuild-'));
   try {
     const store = createPersonalizationStore({ root, now });
     const initial = await store.update(user, { expectedRevision: (await store.get(user)).revision,
@@ -493,7 +496,7 @@ test('shared persistence permits trusted rebuild cursor rewind and subsequent in
     expect(f.executor.execute.mock.calls[1][1][2]).toBe(rebuilt.profile.historyCursor);
     expect(resumed.profile.historyCursor).toBe(92);
   } finally {
-    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('ai-profile-rebuild-')) throw new Error('Unsafe cleanup');
+    if (path.dirname(root) !== path.resolve(tempRoot) || !path.basename(root).startsWith('ai-profile-rebuild-')) throw new Error('Unsafe cleanup');
     await fs.rm(root, { recursive: true, force: true });
   }
 });

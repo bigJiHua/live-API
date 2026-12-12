@@ -1,9 +1,11 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
 jest.mock('axios', () => ({ post: jest.fn(() => { throw new Error('Paid endpoint forbidden'); }) }));
-const { fixture, calls, id } = require('../fixtures/aiV3MemoryFixture');
+const { fixture: baseFixture, calls, id } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const { DATASETS, createEvalFixture } = require('../eval/offlineHarness');
-const { createWebSearchTools } = require('../../src/modules/ai/service/webSearchTools');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { createWebSearchTools } = require('../../src/modules/ai/service/search/webSearchTools');
 const publicDb = require('../../src/common/config/db');
 const prose = answer => ({ role: 'assistant', content: answer });
 const memoryStore = () => ({ list: jest.fn(async () => ({ files: [], warnings: [], totalBytes: 0 })) });
@@ -39,7 +41,7 @@ test.each(['chat', 'analysis'])('mode %s never publishes or persists the capture
   expect(result.answer).toContain('需要综合看');
   expect(amount(result.answer, '52000')).toBe(true);
   expect(amount(result.answer, '320')).toBe(true);
-  expect(f.provider.mock.calls.length).toBeLessThanOrEqual(4);
+  expect(f.provider.mock.calls.length).toBeLessThanOrEqual(5);
   expect(persistedAnswers(f)).toEqual([result.answer]);
   expect(f.history.filter(turn => turn.role === 'assistant').every(turn => !amount(turn.content, '71370'))).toBe(true);
 });
@@ -80,17 +82,14 @@ test('work examples do not acquire evidence from the source hourly wage alone', 
   expect(persistedAnswers(f)).toEqual([result.answer]);
 });
 
-test('the last permitted provider call still returns verified facts when an invented total cannot be retried', async () => {
+test('the last permitted provider call stops an invented total without another call or a partial saved answer', async () => {
   const f = replay([assetRead(), fundRead(), calls('query_data', { datasetId: 'work-rules' }),
     calls('query_data', { datasetId: 'finance-monthly', startDate: '2026-10-01', endDate: '2026-10-31' }),
     prose('保存余额可供核对。\n\n净资产 71,370 元。\n\n借记卡保存余额 52,000 元。')],
   ['asset-composition', 'fund-holdings', 'work-rules', 'finance-monthly']);
-  const result = await f.send();
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.provider).toHaveBeenCalledTimes(5);
-  expect(amount(result.answer, '71370')).toBe(false);
-  expect(amount(result.answer, '52000')).toBe(true);
-  expect(result.request.providerCalls).toBe(5);
-  expect(persistedAnswers(f)).toEqual([result.answer]);
+  expect(persistedAnswers(f)).toEqual([]);
 });
 
 test('pure chat code and numeric Mermaid remain unchanged before any business read', async () => {
@@ -169,10 +168,72 @@ test('an external-only search turn can quote its public result without becoming 
   expect(f.provider).toHaveBeenCalledTimes(2);
 });
 
+// 2026-12-12 对话模式合并（PLAN_AI_MODE_MERGE_ENTRY_AUTH_20261212）：联网是独立开关，不再看模式。
+// 合并后网页端一律按操作口径发请求，所以「操作 + 联网」必须能用，且既有的付费授权/场景门一样生效。
+const searchConfig = { searchEnabled: true, searchBaseUrl: 'https://api.deepseek.com', searchApiKey: 'offline-search-key',
+  searchProvider: 'deepseek', searchTimeoutMs: 10000, searchDailyLimit: 50 };
+// provider(config, messages, selectedTools, …)：第 3 个参数是本轮实际下发的工具清单。
+const offeredTools = f => f.provider.mock.calls[0][2].map(tool => tool.function.name);
+const publicPriceClient = () => jest.fn(async () => ({ results: [{ title: '公开报价', url: 'https://example.com/public-news',
+  snippet: '公开报价999999.99元。', date: '2026-11-07' }] }));
+
+test('操作口径 + 开了联网开关：外部资讯轮次提供搜索工具、真的去搜，并引用公开结果，不产生账本数据集', async () => {
+  const url = 'https://example.com/public-news';
+  const client = publicPriceClient();
+  const f = createEvalFixture({ mode: 'operate', message: '查找公开报价资讯', datasets: [],
+    toolScript: [['web_search', { query: 'public price' }]],
+    final: { answer: `外部公开报价为999999.99元。来源 ${url} 。` } },
+  { config: searchConfig, webSearchTools: createWebSearchTools({ client }), searchBudget: { reserve: async () => true } });
+  const result = await f.send();
+  expect(offeredTools(f)).toContain('web_search');
+  expect(client).toHaveBeenCalledTimes(1);
+  expect(result.answer).toContain(url);
+  expect(amount(result.answer, '999999.99')).toBe(true);
+  expect(result.datasets).toEqual([]);
+  expect(result.draft).toBeUndefined();
+  expect(f.audits.filter(entry => entry.phase === 'web_search').every(entry => entry.status === 'ok')).toBe(true);
+});
+
+test('操作口径 + 联网开关关闭：不提供搜索工具，模型硬调也搜不到', async () => {
+  const client = publicPriceClient();
+  const f = createEvalFixture({ mode: 'operate', message: '查找公开报价资讯', datasets: [],
+    toolScript: [['web_search', { query: 'public price' }]], final: { answer: '这一轮没有联网。' } },
+  { config: { ...searchConfig, searchEnabled: false }, webSearchTools: createWebSearchTools({ client }) });
+  const outcome = await f.send().catch(error => error);
+  expect(offeredTools(f)).not.toContain('web_search');
+  expect(client).not.toHaveBeenCalled();
+  // 场景门先于一切：模型硬调要么得到工具级拒绝后照常收尾，要么整轮以 AI_TOOL_DENIED 结束；两种都不得出搜索结果。
+  expect(outcome instanceof Error ? outcome.code === 'AI_TOOL_DENIED' : outcome.answer === '这一轮没有联网。').toBe(true);
+});
+
+test('不带 mode 的业务链（旧版 APP）即使开了开关也不联网', async () => {
+  const client = publicPriceClient();
+  const f = createEvalFixture({ message: '查找公开报价资讯', datasets: [], final: { answer: '这一轮没有联网。' } },
+    { config: searchConfig, webSearchTools: createWebSearchTools({ client }) });
+  await f.send().catch(() => null);
+  expect(offeredTools(f)).not.toContain('web_search');
+  expect(client).not.toHaveBeenCalled();
+});
+
+test('越权防线：操作口径下没有联网子授权 → 整轮以联网授权请求结束，不发起任何搜索', async () => {
+  const client = publicPriceClient();
+  const denied = Object.assign(new AiError('联网搜索为付费能力，需要你的授权后才能使用', 403, 'AI_GRANT_REQUIRED'),
+    { authorizationRequest: { version: 1, access: 'web_search' } });
+  const f = createEvalFixture({ mode: 'operate', message: '查找公开报价资讯', datasets: [],
+    toolScript: [['web_search', { query: 'public price' }]], final: { answer: '外部公开报价为999999.99元。' } },
+  { config: searchConfig, webSearchTools: createWebSearchTools({ client }), searchBudget: { reserve: async () => true },
+    grants: { requireCoverage: jest.fn(), requireWebSearch: jest.fn(async () => { throw denied; }) } });
+  const outcome = await f.send().catch(error => error);
+  expect(outcome).toBeInstanceOf(AiError);
+  expect(outcome.code).toBe('AI_GRANT_REQUIRED');
+  expect(outcome.authorizationRequest).toMatchObject({ access: 'web_search' });
+  expect(client).not.toHaveBeenCalled();
+});
+
 test('numeric correction cannot reopen business reads or bypass the allowed calculate-only tool set', async () => {
   const f = replay([assetRead(), fundRead(), prose('净资产为71,370元。'), assetRead()],
     ['asset-composition', 'fund-holdings']);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_TOOL_DENIED' });
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.provider.mock.calls[3][2].map(definition => definition.function.name)).toEqual(['calculate']);
   expect(f.repository.query).toHaveBeenCalledTimes(2);
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
@@ -184,12 +245,11 @@ test('a calculate expression cannot launder an unsupported model-invented numeri
   const f = replay([assetRead(), fundRead(), prose('净资产71,370元。'),
     calls('calculate', { expression: '71370', mode: 'money' }), prose('净资产71,370元。')],
   ['asset-composition', 'fund-holdings']);
-  const result = await f.send();
-  expect(amount(result.answer, '71370')).toBe(false);
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   // Pure arithmetic may succeed, but an unsupported input is not ledger evidence.
-  expect(result.toolTrace.find(trace => trace.tool === 'calculate').records).toBe(1);
+  expect(f.audits.find(entry => entry.phase === 'tool' && entry.toolName === 'calculate').response.records).toBe(1);
   expect(f.audits.find(entry => entry.phase === 'tool' && entry.toolName === 'calculate').response.result.value).toBe('71370.00');
-  expect(persistedAnswers(f)).toEqual([result.answer]);
+  expect(persistedAnswers(f)).toEqual([]);
 });
 
 test.each(['净资产七万一千三百七十元。', '净资产7.137万元。'])('an unsupported financial amount cannot bypass evidence through alternate notation: %s', async unsupported => {
@@ -201,13 +261,15 @@ test.each(['净资产七万一千三百七十元。', '净资产7.137万元。']
   expect(persistedAnswers(f)).toEqual([result.answer]);
 });
 
-test('numeric recovery cannot launder an unsupported execution claim into a successful saved reply', async () => {
+test('an unsupported execution claim is corrected before saving and cannot launder its unverified number', async () => {
   const f = replay([assetRead(), prose('本次已完成入账，净资产71370元。'),
     prose('未入账，借记卡保存余额52000元。')], ['asset-composition']);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
-  expect(f.provider).toHaveBeenCalledTimes(2);
-  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
-  expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
+  const result = await f.send();
+  expect(result.answer).toContain('未入账'); expect(result.answer).not.toContain('71370');
+  expect(f.provider).toHaveBeenCalledTimes(3);
+  expect(f.state.conversationStore.append).toHaveBeenCalledTimes(1);
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+  expect(f.audits.filter(entry => entry.phase === 'output-recovery')).toHaveLength(1);
   expect(f.audits.filter(entry => entry.phase === 'numeric-recovery')).toEqual([]);
   expect(f.history.filter(turn => turn.role === 'assistant').every(turn => !amount(turn.content, '71370'))).toBe(true);
 });

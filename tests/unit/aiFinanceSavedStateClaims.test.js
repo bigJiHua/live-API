@@ -1,5 +1,5 @@
-const { normalizeFinanceSavedStateClaims: normalize } = require('../../src/modules/ai/service/queryFinanceSavedStateClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { normalizeFinanceSavedStateClaims: normalize } = require('../../src/modules/ai/service/claims/queryFinanceSavedStateClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const captured = require('../fixtures/aiFinanceSavedStateFixture.json');
 const source = () => structuredClone(captured.dataset), text = captured.output.answer;
 const state = '这些是当前已入账（历史发生）的汇总值';

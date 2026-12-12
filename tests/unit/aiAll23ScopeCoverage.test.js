@@ -1,9 +1,9 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { validateTool, selectSnapshot } = require('../../src/modules/ai/service/v3Tools');
-const { buildTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryTaskBindings } = require('../../src/modules/ai/service/queryTaskBindings');
-const { choiceCoverage } = require('../../src/modules/ai/service/v3Tools');
-const { selectTaskContext } = require('../../src/modules/ai/service/contextState');
+const { validateTool, selectSnapshot } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { buildTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryTaskBindings } = require('../../src/modules/ai/service/query/queryTaskBindings');
+const { choiceCoverage } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { selectTaskContext } = require('../../src/modules/ai/service/conversation/contextState');
 const now = '2026-11-09T01:00:00.000Z';
 const raw = (id, summary, rows = []) => ({ asOf: now, choices: {}, datasets: [{ datasetId: id,
   domain: id.split('-')[0], title: '保存数据', columns: [{ key: 'name', label: '名称', type: 'text' }],

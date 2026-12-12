@@ -1,4 +1,4 @@
-const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/requestGuard');
+const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/core/requestGuard');
 const NOW = Date.parse('2026-11-06T04:00:00Z');
 const request = (id, extra = {}) => ({ requestId: id,lane: 'business-chat',input: { previewId: 'preview-a',consent: true },...extra });
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise,resolve }; }
@@ -14,6 +14,12 @@ function fixture() {
     if (sql.startsWith('SELECT COUNT(*) AS total FROM ai_request_run')) {
       const total = Object.values(runs).filter(row => row.user_id === p[0] && row.status === 'running' && row.deadline_at > p[1] && row.lane !== 'local-draft').length;
       return [[{ total }]];
+    }
+    if (sql.startsWith('DELETE FROM ai_request_run')) {
+      const row = runs[key(p[0],p[1])];
+      if (!row || row.status !== 'failed') return [{ affectedRows: 0 }];
+      delete runs[key(p[0],p[1])];
+      return [{ affectedRows: 1 }];
     }
     if (sql.includes(' FROM ai_request_run WHERE')) return [runs[key(p[0],p[1])] ? [structuredClone(runs[key(p[0],p[1])])] : []];
     if (sql.startsWith('INSERT INTO ai_request_run')) {

@@ -1,11 +1,11 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { buildTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryContext } = require('../../src/modules/ai/service/queryContext');
-const { attachQueryCoverage } = require('../../src/modules/ai/service/contextState');
-const { buildPendingTransactionContext } = require('../../src/modules/ai/service/pendingTransactions');
-const { sanitizeTopicBoundary, messageSentAt, compareMessageRows } = require('../../src/modules/ai/service/topicBoundary');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { buildTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryContext } = require('../../src/modules/ai/service/query/queryContext');
+const { attachQueryCoverage } = require('../../src/modules/ai/service/conversation/contextState');
+const { buildPendingTransactionContext } = require('../../src/modules/ai/service/business/pendingTransactions');
+const { sanitizeTopicBoundary, messageSentAt, compareMessageRows } = require('../../src/modules/ai/service/conversation/topicBoundary');
 
 const conversationId = '11111111-1111-4111-8111-111111111111';
 const oldTurn = '22222222-2222-4222-8222-222222222222';

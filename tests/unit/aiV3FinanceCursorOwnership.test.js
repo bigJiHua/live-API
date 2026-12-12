@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Real provider forbidden'); }) }));
 const { fixture, final, calls, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
 const capture = require('./fixtures/aiV3FinanceCursorOwnershipCases.json');
 const originalScope = { startDate: '2026-06-01', endDate: '2026-06-30' };
@@ -90,6 +90,6 @@ const storePayload = f => f.state.conversationStore.append.mock.calls.at(-1)[2];
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
   if (process.env.AI_X17_CURSOR_EVIDENCE_FILE) require('fs').writeFileSync(process.env.AI_X17_CURSOR_EVIDENCE_FILE, JSON.stringify({ realProviderCalls: 0, realDatabaseCalls: 0, evidence }, null, 2));
 });

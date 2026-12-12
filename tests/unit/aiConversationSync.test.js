@@ -1,8 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }) }));
-const { createConversationSyncStore } = require('../../src/modules/ai/service/conversationSync');
+const { createConversationSyncStore } = require('../../src/modules/ai/service/conversation/conversationSync');
 const { encryptField } = require('../../src/common/utils/fieldCrypto');
 const { createAiService } = require('../../src/modules/ai/service');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 
 test('snapshot is read-only and every state query is scoped by owner and conversation', async () => {
   const queries=[];

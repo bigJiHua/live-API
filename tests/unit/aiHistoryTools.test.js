@@ -1,4 +1,4 @@
-const { historyDefinitions, isHistoryTool, validateHistoryTool } = require('../../src/modules/ai/service/historyTools');
+const { historyDefinitions, isHistoryTool, validateHistoryTool } = require('../../src/modules/ai/service/conversation/historyTools');
 const ref = 'h_' + 'a'.repeat(32);
 
 test('only search and current-turn history read are exposed through strict native tool definitions', () => {

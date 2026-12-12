@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
 const { fixture, final, calls } = require('../fixtures/aiV3MemoryFixture');
 const capture = require('../fixtures/aiV3ChartToolRoleReplay.json');
 const raw = capture.records.find(record => record.phase === 'tool' && record.tool === 'query_data').result;
@@ -44,12 +44,12 @@ test('an actual chart response preserves an explicitly requested written row lis
 
 test('an incorrect chart query identity remains terminal before any presentation can be persisted', async () => {
   const { f, message } = setup({ wrongQueryId: true });
-  await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_CHART_INVALID' });
+  await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

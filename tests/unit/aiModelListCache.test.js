@@ -2,9 +2,9 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 const axios = require('axios');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 const { createTestService } = require('../helpers/aiFixture');
-const { MODEL_LIST_TTL_MS } = require('../../src/modules/ai/service/modelListCache');
+const { MODEL_LIST_TTL_MS } = require('../../src/modules/ai/service/core/modelListCache');
 
 const url = 'https://models.test/v1', key = 'synthetic-model-key';
 let store, app, clock;

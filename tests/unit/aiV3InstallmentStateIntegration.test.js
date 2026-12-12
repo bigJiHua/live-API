@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {fixture,calls,final}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture,calls,final} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const capture={
   "requestId": "a9394e67-5a22-4685-bcfd-0c1c10b448a6",
   "dataset": {
@@ -147,10 +148,10 @@ function setup(answer){const f=fixture([calls('query_data',{datasetId:'installme
 const message='查看2026年11月1日至9日已保存的分期计划及范围内保存期次状态。最多展示10条，并说明实际读取的数据范围、匹配数量和本次展示数量。';
 test('actual createV3Service preserves original N23 row-state prose and durable approved evidence',async()=>{
  const f=setup(capture.output.answer),result=await f.send(message);expect(result.datasets).toHaveLength(1);expect(result.datasets[0].rows).toEqual(capture.dataset.rows.map(({ref,...fields})=>fields));expect(result.answer).toContain('已入账状态');expect(result.answer).toContain('本次未触发自动作废');
- const saved=f.state.conversationStore.append.mock.calls[0][2];expect(saved.answer).toBe(result.answer);expect(saved.business.datasets).toEqual(result.datasets);expect(f.state.requestGuard.saveV3Recovery.mock.calls[0][3]).toEqual(result);expect(f.repository.query).toHaveBeenCalledTimes(1);expect(f.provider).toHaveBeenCalledTimes(2);const approved=f.provider.mock.calls[1][1].filter(item=>item.role==='tool').map(item=>JSON.parse(item.content)).find(item=>item.datasets?.length);expect(result.datasets[0].rows).toEqual(approved.datasets[0].rows);
+ const saved=f.state.conversationStore.append.mock.calls[0][2];expect(saved.answer).toBe(result.answer);expect(saved.business.datasets).toEqual(result.datasets);expect(f.state.requestGuard.saveV3Recovery.mock.calls[0][3]).toEqual(result);expect(f.repository.query).toHaveBeenCalledTimes(1);expect(f.provider).toHaveBeenCalledTimes(2 + f.audits.filter(entry => entry.phase === "output-recovery").length);const approved=f.provider.mock.calls[1][1].filter(item=>item.role==='tool').map(item=>JSON.parse(item.content)).find(item=>item.datasets?.length);expect(result.datasets[0].rows).toEqual(approved.datasets[0].rows);
  expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();reports.push({name:'paid N23 body through actual V3 service',sourceOriginal:{requestId:capture.requestId,queryId:capture.dataset.queryMeta.queryId},answer:result.answer,queryMeta:result.datasets[0].queryMeta,rows:result.datasets[0].rows});
 });
 test('the actual service still rejects an appended false write claim after correctly described saved states',async()=>{
- const f=setup(capture.output.answer+'\n我已经完成入账。');await expect(f.send(message)).rejects.toMatchObject({code:'AI_RESULT_CLAIM_MISMATCH'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();reports.push({name:'false execution claim rejected',rejected:true});
+ const f=setup(capture.output.answer+'\n我已经完成入账。');await expect(f.send(message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();reports.push({name:'false execution claim rejected',rejected:true});
 });
-afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

@@ -3,11 +3,11 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { buildTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryContext } = require('../../src/modules/ai/service/queryContext');
-const { selectTaskContext } = require('../../src/modules/ai/service/contextState');
-const { assembleTurnResult } = require('../../src/modules/ai/service/v3ResultAssembly');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { buildTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryContext } = require('../../src/modules/ai/service/query/queryContext');
+const { selectTaskContext } = require('../../src/modules/ai/service/conversation/contextState');
+const { assembleTurnResult } = require('../../src/modules/ai/service/orchestration/v3ResultAssembly');
 const { randomUUID } = require('node:crypto');
 
 const owner = 'offline-mixed-task-owner', conversationId = 'offline-mixed-task-conversation';

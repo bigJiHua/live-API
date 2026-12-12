@@ -1,10 +1,10 @@
 // §3b 联网搜索授权门测试：用户开关（默认关/逐字节一致）、统一 key 派生、
 // 会话级联网授权（每次调用必须落在有效授权下）、web-only 会话不得读数据。
-const { getConfig } = require('../../src/modules/ai/service/config');
-const { createDataGrantStore } = require('../../src/modules/ai/service/dataGrant');
-const { createPreferenceStore } = require('../../src/modules/ai/service/preferences');
+const { getConfig } = require('../../src/modules/ai/service/core/config');
+const { createDataGrantStore } = require('../../src/modules/ai/service/business/dataGrant');
+const { createPreferenceStore } = require('../../src/modules/ai/service/memory/preferences');
 const { createEvalFixture } = require('../eval/offlineHarness');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 const baseEnv = { NODE_ENV: 'test', AI_MODE: 'deepseek', AI_DB_HOST: 'localhost', AI_DB_NAME: 'isolated',
   AI_DB_USER: 'fixture-readonly', AI_DB_PASSWORD: 'fixture-password' };
@@ -62,11 +62,11 @@ describe('§3b 用户偏好：双旗标', () => {
   test('set 三态合并且 getFlags 读取', async () => {
     const store = createPreferenceStore();
     await store.set('user-1', true);
-    expect(store.getFlags('user-1')).toEqual({ thinking: true, webSearch: false });
+    expect(store.getFlags('user-1')).toEqual({ thinking: true, webSearch: false, contextSummary: undefined });
     await store.set('user-1', undefined, true);
-    expect(store.getFlags('user-1')).toEqual({ thinking: true, webSearch: true });
+    expect(store.getFlags('user-1')).toEqual({ thinking: true, webSearch: true, contextSummary: undefined });
     await store.set('user-1', false, undefined);
-    expect(store.getFlags('user-1')).toEqual({ thinking: false, webSearch: true });
+    expect(store.getFlags('user-1')).toEqual({ thinking: false, webSearch: true, contextSummary: undefined });
     expect(store.get('user-1')).toBe(false);
   });
 
@@ -83,7 +83,7 @@ describe('§3b 用户偏好：双旗标', () => {
     expect(rows[0].web_search_enabled).toBe(1);
     const reloaded = createPreferenceStore({ executor });
     await reloaded.warmup();
-    expect(reloaded.getFlags('user-1')).toEqual({ thinking: false, webSearch: true });
+    expect(reloaded.getFlags('user-1')).toEqual({ thinking: false, webSearch: true, contextSummary: undefined });
   });
 });
 

@@ -1,7 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
-const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
-const { extractExplicitQueryConstraints } = require('../../src/modules/ai/service/explicitQueryConstraints');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+const { fixture: baseFixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const { extractExplicitQueryConstraints } = require('../../src/modules/ai/service/prose/explicitQueryConstraints');
 const today = now().toISOString().slice(0, 10), filter = 'ZZZERO_全场景无匹配_987', replayEvidence = [];
 const realMessage = '在当前我的全部卡片按类型分别有多少张中，只查询文本里包含“' + filter + '”这个字面片段的记录，最多展示3条。没有匹配就明确说明。';
 const ownInput = messages => JSON.parse(messages.find(item => item.role === 'user' && item.content.startsWith('TASK_INPUT:')).content.slice('TASK_INPUT:'.length));
@@ -58,7 +59,7 @@ const noModelOnlyFilter = f => {
 let errorSpy;
 beforeEach(() => { errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => errorSpy.mockRestore());
-afterAll(() => { expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled(); expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled(); });
+afterAll(() => { expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled(); expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled(); });
 
 test('real E07 omitted query filter and limit cannot be replaced by filtered candidates', async () => {
   const f = replay({ datasetId: 'card-counts' }, { candidateSecond: true }), result = await f.send(realMessage); capture('real-E07', f, result);

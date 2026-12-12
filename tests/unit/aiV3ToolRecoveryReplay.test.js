@@ -1,12 +1,12 @@
 const crypto = require('crypto');
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
 const id = () => crypto.randomUUID();
 const today = '2026-11-09', stamp = Date.parse('2026-11-09T01:00:00Z');
@@ -77,7 +77,7 @@ function fixture(responses, options = {}) {
   const proposals = { create: jest.fn(() => { throw new Error('Unexpected proposal'); }) };
   const memoryStore = options.memoryStore || { list: jest.fn(async () => ({ files: [], count: 0, totalBytes: 0, warnings: [] })) };
   const provider = jest.fn(async (...args) => {
-    const step = responses[provider.mock.calls.length - 1];
+    const step = responses[provider.mock.calls.length - 1] ?? responses.at(-1);
     if (!step) throw new Error('Unscripted additional model call');
     return typeof step === 'function' ? step(...args) : structuredClone(step);
   });
@@ -105,6 +105,115 @@ beforeEach(() => { errors = jest.spyOn(console, 'error').mockImplementation(() =
 afterEach(() => { errors.mockRestore(); });
 afterAll(() => {
   expect(publicDb.execute).not.toHaveBeenCalled(); expect(publicDb.getConnection).not.toHaveBeenCalled(); expect(deepseekChat).not.toHaveBeenCalled();
+});
+
+test.each([6, 20])('the configured %s-provider loop retains tools past round five and disables them on its last round', async maximum => {
+  const reads = Array.from({ length: maximum - 1 }, (_, index) => call('query_data', { datasetId: 'todo-events', filter: `任务${index}` }));
+  const f = fixture([...reads, (_, messages, tools, options) => {
+    expect(tools).toEqual([]); expect(options).toMatchObject({ json: true, toolChoice: 'none' });
+    expect(payloads(messages)).toHaveLength(maximum - 1);
+    return final('已取得所需日程。');
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: maximum, maxToolCalls: 50 });
+  const result = await f.send('分析本月日程中' + reads.map((_, index) => `任务${index}`).join('、') + '的安排。');
+  expect(result.request).toMatchObject({ providerCalls: maximum, maxProviderCalls: maximum, maxToolCalls: 50, toolCalls: maximum - 1 });
+  expect(f.provider).toHaveBeenCalledTimes(maximum); expect(f.repository.query).toHaveBeenCalledTimes(maximum - 1);
+  for (const [, , tools] of f.provider.mock.calls.slice(0, -1)) expect(tools.length).toBeGreaterThan(0);
+});
+
+test.each([1, 9, 13, 50])('a %s-tool batch uses the configured allowance instead of the old eight/twelve caps', async maximum => {
+  const many = batch(...Array.from({ length: maximum }, (_, index) => call('calculate', { expression: `${index}+1`, mode: 'number' })));
+  const f = fixture([many, (_, messages, tools) => {
+    expect(tools).toEqual([]); expect(payloads(messages)).toHaveLength(maximum);
+    expect(payloads(messages).every(item => item.status !== 'error')).toBe(true);
+    return final('计算已完成。');
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: 2, maxToolCalls: maximum });
+  const result = await f.send('请计算这些算式。');
+  expect(result.request).toMatchObject({ providerCalls: 2, maxToolCalls: maximum, toolCalls: maximum });
+  expect(result.toolTrace).toHaveLength(maximum); expect(f.repository.query).not.toHaveBeenCalled();
+});
+
+test('runtime limit changes during provider work apply only to the next request through the real guard', async () => {
+  const many = batch(...Array.from({ length: 13 }, (_, index) => call('calculate', { expression: `${index}+1` })));
+  const f = fixture([() => {
+    Object.assign(f.state.config, { maxProviderCalls: 1, maxToolCalls: 1 });
+    return many;
+  }, (_, messages, tools) => { expect(tools).toEqual([]); return final('计算已完成。'); },
+  (_, messages, tools) => {
+    expect(tools).toEqual([]); expect(taskInput(messages).requestBudget).toEqual({ maxProviderCalls: 1, maxToolCalls: 1 });
+    return final('你好');
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: 2, maxToolCalls: 13 });
+  const first = await f.send('请计算这些算式。');
+  expect(first.request).toMatchObject({ providerCalls: 2, maxProviderCalls: 2, maxToolCalls: 13, toolCalls: 13 });
+  const next = await f.send('你好');
+  expect(next.request).toMatchObject({ providerCalls: 1, maxProviderCalls: 1, maxToolCalls: 1, toolCalls: 0 });
+  expect(f.provider).toHaveBeenCalledTimes(3);
+});
+
+test('increasing runtime allowances cannot admit an overflowing batch in the current request', async () => {
+  const many = batch(...Array.from({ length: 4 }, (_, index) => call('calculate', { expression: `${index}+1` })));
+  const f = fixture([() => {
+    Object.assign(f.state.config, { maxProviderCalls: 20, maxToolCalls: 50 });
+    return many;
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: 3, maxToolCalls: 3 });
+  await expect(f.send('请计算这些算式。')).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' });
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(f.audits.some(row => row.phase === 'tool')).toBe(false);
+});
+
+test.each([1, 13, 50])('a batch beyond %s available tools is rejected before any dispatch', async maximum => {
+  const many = batch(...Array.from({ length: maximum + 1 }, (_, index) => call('calculate', { expression: `${index}+1` })));
+  const f = fixture([many]);
+  Object.assign(f.state.config, { maxProviderCalls: 3, maxToolCalls: maximum });
+  await expect(f.send('请计算这些算式。')).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' });
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(f.repository.query).not.toHaveBeenCalled();
+  expect(f.audits.some(row => row.phase === 'tool')).toBe(false);
+});
+
+test('validation failures consume attempts without fabricating trace entries, while cached reads do not consume attempts', async () => {
+  const good = call('query_data', { datasetId: 'todo-events' });
+  const f = fixture([batch(good, call('query_data', { datasetId: 'todo-events', sort: 'amountDesc' })),
+    good, final()]);
+  Object.assign(f.state.config, { maxProviderCalls: 4, maxToolCalls: 3 });
+  const result = await f.send();
+  expect(result.request).toMatchObject({ maxProviderCalls: 4, maxToolCalls: 3, toolCalls: 2 });
+  expect(result.toolTrace).toHaveLength(1); expect(f.repository.query).toHaveBeenCalledTimes(1);
+});
+
+test.each([2, 3, 7])('tool correction honors %s dynamic model rounds and reserves a tool-free final call', async maximum => {
+  const bad = call('query_data', { datasetId: 'todo-events', sort: 'amountDesc' });
+  const f = fixture([...Array(maximum - 1).fill(bad), (_, messages, tools) => {
+    expect(tools).toEqual([]); expect(payloads(messages).at(-1)).toMatchObject({ status: 'error', retryAllowed: false });
+    return final('这次查询参数不适用，请明确查询日程。');
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: maximum, maxToolCalls: 50 });
+  const result = await f.send();
+  expect(result.request).toMatchObject({ providerCalls: maximum, maxProviderCalls: maximum, maxToolCalls: 50, toolCalls: maximum - 1 });
+  expect(result.toolTrace).toHaveLength(0); expect(f.repository.query).not.toHaveBeenCalled();
+  expect(f.provider).toHaveBeenCalledTimes(maximum);
+  if (maximum > 2) expect(payloads(f.provider.mock.calls[1][1])[0].retryAllowed).toBe(true);
+});
+
+test('the last dynamic tool attempt prevents correction even when many model rounds remain', async () => {
+  const f = fixture([batch(call('calculate', { expression: '1+1' }), call('query_data', { datasetId: 'todo-events', sort: 'amountDesc' })),
+    (_, messages, tools) => {
+      expect(tools).toEqual([]); expect(payloads(messages).at(-1)).toMatchObject({ retryAllowed: false });
+      return final('这次查询参数不适用。');
+    }]);
+  Object.assign(f.state.config, { maxProviderCalls: 20, maxToolCalls: 2 });
+  const result = await f.send();
+  expect(result.request).toMatchObject({ providerCalls: 2, maxProviderCalls: 20, maxToolCalls: 2, toolCalls: 2 });
+  expect(result.toolTrace).toHaveLength(1);
+});
+
+test('a one-call request cannot execute provider tools or make a correction call', async () => {
+  const f = fixture([call('calculate', { expression: '1+1' })]);
+  Object.assign(f.state.config, { maxProviderCalls: 1, maxToolCalls: 50 });
+  await expect(f.send('请计算算式。')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(f.provider.mock.calls[0][2]).toEqual([]);
+  expect(f.audits.some(row => row.phase === 'tool')).toBe(false);
 });
 
 test('a supported-tool argument mistake is returned as a paired error, corrected once, and completes through the real guard', async () => {
@@ -138,11 +247,12 @@ test.each([
   expect(f.repository.query).toHaveBeenCalledTimes(1); noBusinessWrites(f);
 });
 
-test('identical rejected arguments do not consume another SQL read and terminate with their original error', async () => {
+test('identical rejected arguments receive feedback again and can be corrected without repeated SQL reads', async () => {
   const bad = { datasetId: 'todo-events', sort: 'amountDesc' };
-  const f = fixture([call('query_data', bad), call('query_data', bad), final(), final()]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_TOOL_ARGUMENT_INVALID' });
-  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.repository.query).not.toHaveBeenCalled(); noBusinessWrites(f);
+  const f = fixture([call('query_data', bad), call('query_data', bad), call('query_data', { datasetId: 'todo-events' }), checkedFinal(3)]);
+  await f.send();
+  expect(f.provider).toHaveBeenCalledTimes(4); expect(f.repository.query).toHaveBeenCalledTimes(1); noBusinessWrites(f);
+  expect(f.audits.filter(row => row.phase === 'tool-recovery')).toHaveLength(2);
 });
 
 test('an ordinary unknown field can be corrected, and its feedback identifies the field without disclosing a value', async () => {
@@ -187,11 +297,12 @@ test('multiple distinct parameter errors in one batch all receive feedback and c
   expect(f.repository.query).toHaveBeenCalledTimes(1); noBusinessWrites(f);
 });
 
-test('a second erroneous batch stops instead of spending a second recovery round', async () => {
+test('a second erroneous batch can be corrected within the same five-call budget', async () => {
   const f = fixture([call('query_data', { datasetId: 'todo-events', sort: 'amountDesc' }),
-    call('query_data', { datasetId: 'todo-events', startDate: '2026-02-30', endDate: today }), final()]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_SCOPE_INVALID' });
-  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.repository.query).not.toHaveBeenCalled(); noBusinessWrites(f);
+    call('query_data', { datasetId: 'todo-events', startDate: '2026-02-30', endDate: today }),
+    call('query_data', { datasetId: 'todo-events' }), checkedFinal(3)]);
+  await f.send();
+  expect(f.provider).toHaveBeenCalledTimes(4); expect(f.repository.query).toHaveBeenCalledTimes(1); noBusinessWrites(f);
 });
 
 test('an error occupying the eighth tool slot pairs feedback but skips correction and reserves finalization', async () => {
@@ -270,7 +381,7 @@ test('revoked permission after reading prevents the next provider call even when
   expect(f.provider).toHaveBeenCalledTimes(1); expect(f.repository.query).toHaveBeenCalledTimes(1); noBusinessWrites(f);
 });
 
-test('malformed finalization stays terminal even after a successful argument correction', async () => {
+test('malformed finalization after argument correction exhausts the shared budget without refetching data', async () => {
   const invalid = { role: 'assistant', content: '{"answer":"缺右括号"' };
   const f = fixture([call('query_data', { datasetId: 'todo-events', sort: 'amountDesc' }),
     call('query_data', { datasetId: 'todo-events' }), (_, messages, tools, options) => {
@@ -279,8 +390,8 @@ test('malformed finalization stays terminal even after a successful argument cor
       expect(payloads(messages)[1].datasets[0].rows[0].content).toBe('参加例会');
       return invalid;
     }]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' });
-  expect(f.provider).toHaveBeenCalledTimes(3); expect(f.repository.query).toHaveBeenCalledTimes(1);
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
+  expect(f.provider).toHaveBeenCalledTimes(4); expect(f.repository.query).toHaveBeenCalledTimes(1);
   expect(f.provider.mock.calls[2][2]).toEqual([]);
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
   expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
@@ -520,12 +631,13 @@ test('actual C03 native chart-in-query error gets final-output guidance then com
  expect(f.provider.mock.calls.length).toBeLessThanOrEqual(4);noBusinessWrites(f);
 });
 
-test('actual repeated C03 chart-in-query round remains terminal without schema bypass or second recovery',async()=>{
+test('actual repeated C03 chart-in-query error can be corrected within five calls without repeating its successful read',async()=>{
  const f=fixture([c03Native(1),c03Native(2),c03Native(3),c03ChartFinal()]);
  f.repository.query.mockImplementation(async()=>structuredClone(c03Data));
- await expect(f.send(c03Message)).rejects.toMatchObject({code:'AI_INVALID_INPUT'});
- expect(f.provider).toHaveBeenCalledTimes(3);expect(f.repository.query).toHaveBeenCalledTimes(1);
- expect(f.audits.filter(row=>row.phase==='tool-recovery')).toHaveLength(1);noBusinessWrites(f);
+ const result=await f.send(c03Message);
+ expect(result.chart.xKey).toBe('date');
+ expect(f.provider).toHaveBeenCalledTimes(5);expect(f.repository.query).toHaveBeenCalledTimes(1);
+ expect(f.audits.filter(row=>row.phase==='tool-recovery')).toHaveLength(2);noBusinessWrites(f);
 });
 
 test.each(['userId','sql','password'])('chart mixed with reserved %s never obtains recoverable field guidance',async field=>{
@@ -540,13 +652,13 @@ test('actual wrong chart key cannot satisfy query/chart evidence and remains ter
  const wrong=c03ChartFinal(),parsed=JSON.parse(wrong.content);parsed.chart.xKey='transDate';wrong.content=JSON.stringify(parsed);
  const f=fixture([c03Native(2),wrong,wrong,wrong]);f.repository.query.mockImplementation(async()=>structuredClone(c03Data));
  let failure;try{await f.send(c03Message);}catch(error){failure=error;}
- expect(failure).toMatchObject({code:'AI_QUERY_EVIDENCE_REQUIRED'});
+ expect(failure).toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  expect(f.repository.query).toHaveBeenCalledTimes(1);noBusinessWrites(f);
 });
 
 test('chart role feedback respects retryAllowed false and never repeats raw chart values',()=>{
- const {validateTool}=require('../../src/modules/ai/service/v3Tools');
- const {markToolParameterError,toolErrorFeedback}=require('../../src/modules/ai/service/toolRecovery');
+ const {validateTool}=require('../../src/modules/ai/service/orchestration/v3Tools');
+ const {markToolParameterError,toolErrorFeedback}=require('../../src/modules/ai/service/orchestration/toolRecovery');
  const args=JSON.parse(c03Calls[0].toolCalls[0].function.arguments);
  let failure;try{validateTool('query_data',args,today);}catch(error){failure=error;}
  markToolParameterError(failure);
@@ -557,8 +669,8 @@ test('chart role feedback respects retryAllowed false and never repeats raw char
 });
 
 test('ordinary unknown-field feedback does not invent a chart correction',()=>{
- const {validateTool}=require('../../src/modules/ai/service/v3Tools');
- const {markToolParameterError,toolErrorFeedback}=require('../../src/modules/ai/service/toolRecovery');
+ const {validateTool}=require('../../src/modules/ai/service/orchestration/v3Tools');
+ const {markToolParameterError,toolErrorFeedback}=require('../../src/modules/ai/service/orchestration/toolRecovery');
  const args={datasetId:'finance-transactions',foo:'chart is only untrusted text'};
  let failure;try{validateTool('query_data',args,today);}catch(error){failure=error;}
  markToolParameterError(failure);const feedback=toolErrorFeedback(failure,args,true);
@@ -567,13 +679,13 @@ test('ordinary unknown-field feedback does not invent a chart correction',()=>{
 });
 
 test('query_data schema and native description keep final chart fields outside accepted tool arguments',()=>{
- const {definitions,validateTool}=require('../../src/modules/ai/service/v3Tools');
+ const {definitions,validateTool}=require('../../src/modules/ai/service/orchestration/v3Tools');
  const definition=definitions.find(item=>item.function.name==='query_data');
  expect(definition.function.parameters.additionalProperties).toBe(false);
  expect(definition.function.parameters.properties.chart).toBeUndefined();
  expect(definition.function.description).toContain('最终答复JSON');
  expect(()=>validateTool('query_data',JSON.parse(c03Calls[0].toolCalls[0].function.arguments),today)).toThrow(expect.objectContaining({code:'AI_INVALID_INPUT'}));
- const {SYSTEM_PROMPT}=require('../../src/modules/ai/service/v3Prompt');
+ const {SYSTEM_PROMPT}=require('../../src/modules/ai/service/orchestration/v3Prompt');
  expect(SYSTEM_PROMPT).toContain('chart不是任何取数工具的参数');
  expect(SYSTEM_PROMPT).toContain('卡月走势可在最终答复JSON里填写chart');
 });

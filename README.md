@@ -1,8 +1,8 @@
-# Golden Finance API — 生活管理系统后端
+﻿# Golden Finance API — 生活管理系统后端
 
 > **接手启动与 env 配置**：先看 [ENV_SETUP.md](ENV_SETUP.md)。提交的 `.env.example` 默认与 Web 配套为 API `7788` / Web `5173`；真实 `.env` 不入库。运行 `npm run env:check -- --db` 检查配置及数据库连接，启动也会自动检查配置。
 
-> **更新日期**：2026-11-13（目录、路由、命令及归档引用已按当前文件核对）
+> **更新日期**：2026-11-18（分类清单查询链路修复：开放模式免授权清单读+意图分流，见 [当天日志](logs/CHANGELOG_2026-11-18.md#分类清单查询链路修复会话-79f1d943plan_ai_category_query_fix)；11-17 分类管理接入与 ALL_FEATURE 首期状态保留此前快照）
 
 ## 快速导航
 
@@ -13,20 +13,111 @@
 | [环境配置](ENV_SETUP.md) | 首次启动、配置检查、端口及 Web/反代对齐 |
 | [数据库说明](mysql/README.md) | 完整结构、增量迁移与 AI 同库只读授权 |
 | [AI 模块说明](src/modules/ai/README.md) | V3 聊天、工具、授权、额度与个性化接口 |
+| [ALL_FEATURE 活动PLAN](../PLAN_AI_ALL_FEATURE_BUSINESS_OPTIMIZATION.md) / [执行库存](../temp/ai-temp/api-logs-archive/AI_全功能业务优化执行库存_2026-11-15.md) | 18域79项首期实施、逐域剩余与验收边界 |
 | [测试说明](tests/README.md) / [黄金评测](tests/eval/README.md) | 默认离线测试与真实供应商评测边界 |
 | [Mock 数据工具](tools/mock/README.md) | 独立模拟库的生成、校验与使用 |
+| [AI 数据库账号供给](ENV_SETUP.md#ai-只读账号供给工具) | AI 只读/读写账号的建号、授权、密码轮换与冗余授权回收 |
 | [AI 试行手册](../Docs/docs/ai/trial-runbook.md) | 灰度接入、记忆/个性化配套备份与恢复 |
 
 ### 当前状态摘要
 
+> **APP 内置 WebView 回执（2026-11-27）**：实测 2.1.0 APK 内的实际 AI 资源，成功入账后重开对话显示同一回执，同版本提交重放不重复记账。根目录 2.1.01 APK 未找到此 AI 离线入口，不能套用此结论。见 [浏览器与隔离真库证据](../temp/api-logs-archive/ai-app-credit-receipt-20261127/REPORT.md) · [当日记录](logs/CHANGELOG_2026-11-27.md#app-内置-webview-回执验收)。
+
+> **AI WebView APK 交付校验（2026-11-27）**：新建未签名 2.1.0 候选，包内 46 个 AI 资源与本轮 Vite 输出一致，从同包解出页面通过隔离账本回执验收。正式分发前应对最终 APK 重跑资源校验并单独验签。见 [候选与证据](../temp/api-logs-archive/ai-apk-release-gate-20261127/REPORT.md) · [当日记录](logs/CHANGELOG_2026-11-27.md#ai-webview-apk-交付校验)。
+
+> **一键打包校验接入（2026-11-27）**：已将新版 WebView 构建、验签和同轮资源校验接到 `APP` 的一键出包入口，改动尚未运行验收，不影响 `Main/APP`。见 [APP 使用说明](../APP/README.md#ai-webview-产物验收) · [当日记录](logs/CHANGELOG_2026-11-27.md#ai-webview-一键打包校验接入)。
+
+> **AI 工作区与操作流（2026-11-27）**：Web 与 APP WebView 共用布局收整，示例不自动发送，历史切换保留原会话未发送文字，草稿核对与正式入账分开。桌面及 360 px 窄屏本地验收通过，未发布。见 [前端说明](../web/src/views/AI/assistant/README.md#工作区与操作流2026-11-27) · [当日记录](logs/CHANGELOG_2026-11-27.md#ai-工作区桌面与窄屏实测)。
+
+> **AI 授权与记账录入（2026-11-27）**：V4 在原卡补授权，拒绝保留编辑，同意后按原字段生成草稿，不自动入账。主站与 WebView 构建、Web AI 682 项及 API V4 27 项通过，未调用模型或写正式账本。见 [实测证据](../temp/api-logs-archive/ai-ux-browser-20261127/REPORT.md) · [PLAN](../temp/ALL_PLAN_md/PLAN_AI_AUTH_AND_ENTRY_UX_20261127.md)。
+
+> **记账交互细节（2026-11-27）**：补录进度、选卡搜索、授权计时和草稿编号已优化。Web AI 682 项与桌面、360 px WebView 浏览器复验通过，仅更新本地预览。见 [当日记录](logs/CHANGELOG_2026-11-27.md#ai-记账交互细节) · [截图](../temp/api-logs-archive/ai-ux-browser-20261127/REPORT.md#交互细节复验)。
+
+> **信用卡提交（2026-11-27）**：资金预检和事务内信用额度查询只使用传入连接，不再初始化虚拟账户。上轮 17 项回归失败全部恢复；隔离 MySQL 验证并发只入账一次、失败连同账单回滚。见 [当日记录](logs/CHANGELOG_2026-11-27.md#信用卡提交事务边界恢复) · [验收计划](../PLAN_AI_CREDIT_COMMIT_BOUNDARY_20261127.md)。
+
+> **V4 信用卡与草稿批次（2026-11-27）**：恢复显式执行器下的只读边界；历史确认回执按原笔序恢复同批次显示，逐笔核对仍操作各自草稿。5173 主站连接隔离 MySQL 实测通过，未入账或部署。见 [当日记录](logs/CHANGELOG_2026-11-27.md#v4-信用卡核验与草稿批次恢复) · [实测证据](../temp/api-logs-archive/ai-ux-browser-20261127/REPORT.md#5173-主站修复复验)。
+
+> **原会话缺陷修复（2026-11-27）**：明确单项提醒零模型进入待办草稿或说明时点限制；V4 预填逐笔明确备注；过期核验入口前移；预算折叠展示服务器终态。回归通过，5173 原预算已复验；后端真库复验及发布待完成。见 [当日记录](logs/CHANGELOG_2026-11-27.md#ai-原会话实测缺陷修复) · [PLAN](../PLAN_AI_LIVE_SESSION_FIX_20261127.md)。
+
+> **口语待办改期（2026-11-27）**：原话相对日期可建待核对草稿；改口只更新原卡。API 重启后，5173 原会话核对、确认及刷新回执通过；商汤开启深度思考时曾超时。见 [实测记录](logs/CHANGELOG_2026-11-27.md#口语待办与原卡改期)。
+
+> **完整只读查询恢复（2026-11-27）**：本轮已获准的单项查询数据完整时，最终答复的格式错误可直接用服务器已有的查询恢复，不降额度，也不改图表、分析、混合或操作流程。隔离回放模型调用 4→3 次，未部署。见 [当日记录](logs/CHANGELOG_2026-11-27.md) · [PLAN](../PLAN_AI_TOKEN_RECOVERY_20261127.md)。
+
+> **记账澄清与纠正去重（2026-11-27）**：没有可续接来源的单纯付款账户补充由服务器澄清，修订不累积被拒正文，只读补证不带被拒正文。隔离回放验证调用减少或输入缩小，未改输出上限。见 [当日记录](logs/CHANGELOG_2026-11-27.md#记账澄清与纠正输入去重) · [验收记录](../temp/api-logs-archive/ai-token-recovery-20261127/REPORT.md#第二阶段验收)。
+
+> **用量对账（2026-11-27）**：按每次调用的实报字段累计，不把未报告写成零或用估算补数；账单覆盖已收到用量的失败流、V4 与后台画像。隔离数据库验收，无额度或业务账本变更。见 [当日记录](logs/CHANGELOG_2026-11-27.md#token-用量对账口径) · [验收记录](../temp/api-logs-archive/ai-token-recovery-20261127/REPORT.md#第三阶段验收)。
+
+> **非记账快路径（2026-11-27）**：月度收支分类筛选进入实际 SQL；混合查询保留附带答复；记忆保存绑定独立原话片段。标准折线图和结构化预算仍可零模型，不把内部工具调用算作供应商请求。见 [当日记录](logs/CHANGELOG_2026-11-27.md) · [验收与余项](../PLAN_AI_NONCAPTURE_RELIABILITY_20261127.md)。
+
+> **AI 可靠性审计续修（2026-11-26）**：审计的 6 类 P1、2 类 P2 已修复并纳入定向回归。V4 不再把回执失败当成功；候选分页与服务端唯一性校验分开；预算只在完整且独占时结束轮次；尾号和写入声明分别核对本轮发布标识与执行事实。完整发布验收尚未通过，未部署生产。见 [当日日志](logs/CHANGELOG_2026-11-26.md) · [验收与改进建议](../temp/api-logs-archive/ai-reliability-fix-20261125/AI_RELIABILITY_FIX_REPORT_20261126.md)。
+
+> **对话记账确认恢复（2026-11-26）**：部分成功按持久回执标示已准备笔次，同号继续剩余笔，不重复生成草稿、不入账；V3 兜底也不能合并同额交易或把外币当人民币。已用黄金原话和隔离 MySQL 验证，非发布通过。见 [当日日志](logs/CHANGELOG_2026-11-26.md#对话记账逐笔确认恢复和黄金评测) · [验收报告](../temp/api-logs-archive/ai-capture-trust-20261126/AI_CAPTURE_TRUST_REPORT_20261126.md)。
+
+> **原卡刷新与 V3 同笔续接（2026-11-26）**：V3 的 `pendingSelection` 随请求带任务 ID、修订号和笔次；旧裸序号不作为可信选笔。缺金额的单笔可在紧邻回合补金额及说明，保留已锚定的日期和原任务。V4 的确认草稿、`local-draft` 回执、聊天确认记录逐笔同事务保存；全量历史和增量可用 `captureConfirmation` 恢复已提交字段及进度。未提交编辑不保证跨端，确认不等于入账。见 [当日日志](logs/CHANGELOG_2026-11-26.md#v3-同笔续接与-v4-原卡跨端恢复) · [验收计划](../PLAN_AI_PENDING_AND_CAPTURE_RECOVERY_20261126.md)。
+> **在线续验**：已用系统现有商汤连接和隔离真库验证同笔续接、确认回执恢复和同号重放。浏览器正文与复制内容按草稿回执显示生成进度；旧历史原文、正式入账链不变。APP 实机与生产只读待验。见 [在线记录](logs/CHANGELOG_2026-11-26.md#商汤在线续验与回执正文修复)。
+
+> **记账混合原话（2026-11-26）**：V4 对话内提取遇到其他目标或改口可交回原编排，不重置预算；已选笔次且整句为明确日期时只补该笔。现有商汤真库自测已验证混合记账不吞解释、改口不拆笔及指定笔不串笔。见 [当日记录](logs/CHANGELOG_2026-11-26.md#记账快路径保留混合诉求) · [验收计划](../PLAN_AI_CAPTURE_MIXED_TURN_20261126.md)。
+
+> **V4 记账卡识别准确度（2026-12-12，PLAN_AI_V4_IDENTITY_ACCURACY_20261212）**：① 分类线索只看本笔那一段原话——不打标点的多笔此前全部继承第一笔的分类名（实机「买菜3.8 吃午饭6块 买了杯豆浆5块」三笔全是买菜并确认入账）；② 账户识别改约束交集「尾号 > 银行 → 卡类型 → 别名 → 卡组织」，别名在该行范围内继续收窄，候选行新增带出 `card_org`；③ 分类备注拆关键词、泛称只认「其他X」兜底桶、线索去银行名、新增口头说法同义词兜底；④ 语义提取提示词带用户分类表做闭集选择（`v4-capture-v4`），支付方式允许值与 `PAY_METHODS` 同源；⑤ 支付方式 ↔ 账户接入既有 `accountPayment` 规则（现金支出直接带出现金账户、矛盾组合不出可确认的卡）；⑥ 方向按词形锚定；⑦ 金额量级兜底改为「量级字紧跟数字才算单位」，「万事达」里的「万」不再把金额清空。定向 12 套 288 项通过（新增 24 项），全量 314 套 7108 项零新增失败；真实库回放线上 9 张记账卡 24 笔里 14 笔变好、0 笔变差；前端零改动。真实供应商与实机未验。见 [当日日志](logs/CHANGELOG_2026-12-12.md) · [PLAN](../PLAN_AI_V4_IDENTITY_ACCURACY_20261212.md)。
+
+> **过期记账卡片的补录 + 分析模式下的明确记账指令（2026-12-12，PLAN_AI_EXPIRED_DRAFT_REISSUE_20261212）**：实机场景——记账卡确认出的草稿有一份没点入账、15 分钟后过期，之后 5 次要求补录全部失败，助手还谎称「已在下方卡片」。根因两层：那几轮按**分析模式**发出，而分析模式结构性出不了记账卡（只能靠模型自己去调 `request_authorization`，这次它没调）；过期草稿字段完整留在库里却没有「重新发起」入口。新增两条 0 模型快路径：**FP-7 `reissue`**——说「重新发起 / 补录 / 忘记算了…」且本会话能唯一选定一笔过期未入账草稿时，用草稿原字段再出一张记账卡，确认后走原入账链（`captureId` 由草稿 id 派生，反复发起不重复出草稿；多笔分不出不接管）；**FP-8 `recordSwitch`**——分析/闲聊模式下的明确记账指令由服务器确定性请求切换操作模式。FP-1「分析模式不接管」的既有契约不变。开关 `AI_FASTPATH_REISSUE` / `AI_FASTPATH_RECORD_SWITCH`（默认开）。新增 34 项用例（含越权负例），全量 314 套 7142 项零新增失败，`test:money` 176 项通过；真实库只读回放该过期草稿出卡并通过前端真实校验器。前端功能代码零改动；真实模型与实机未验。见 [当日日志](logs/CHANGELOG_2026-12-12.md) · [PLAN](../PLAN_AI_EXPIRED_DRAFT_REISSUE_20261212.md)。
+
+> **对话模式合并 + 进入对话即弹授权 + 联网搜索独立于模式（2026-12-12，PLAN_AI_MODE_MERGE_ENTRY_AUTH_20261212）**：负责人指示把「闲聊 / 分析 / 操作」三种对话模式合并为一种，进入对话直接弹授权框（未授权时才弹），联网搜索保持独立开关、不受模式影响。前端：`aiMode` 固定为 `'operate'`（不再读写旧存储键 `finance_ai_mode_v1`），头部与设置面板去掉模式选择（能力授权、个性化、模型设置、联网开关保留）；进入 / 新建 / 从历史打开对话时，读到明确未授权即弹操作级授权框，已授权不弹，**读授权失败（断网）不弹**，取消后仍可聊天。服务端：`searchEnabled` 由「仅 chat / analysis」改为「开放模式（含 operate）且用户开关打开」，不带 mode 的业务链（旧版 APP）仍不联网，三种 mode 的既有分支一个没删。联网的既有兜底全部保留：每次搜索仍要 `web_search` 付费子授权；混读账本的轮次里网页数字不进账本结论；草稿/入账类说法仍过严格的真实性门。新增 4 项 API 用例（含「无联网子授权整轮以授权请求结束」等负例）与 9 项 Web 用例（进入即弹 / 已授权不弹 / 断网不弹 / 可取消 / 同意后不再弹 / 新建同样弹 + 4 项源码契约）。API 全量 314 套 7146 项零新增失败；Web 全量 696 项通过；两个改动组件编译通过。真实模型与实机未验。见 [当日日志](logs/CHANGELOG_2026-12-12.md) · [PLAN](../PLAN_AI_MODE_MERGE_ENTRY_AUTH_20261212.md)。
+
+> **改口账户与空备注（2026-11-27）**：V3 以完整的本人候选核验本轮账户引用，小数改口不再被误认为卡尾号；混合轮不会仅因新交易的空备注附了空引文而失败。商汤隔离真库已验正确账户的单笔改口草稿、混合解释、短句及未知尾号，仍须人工确认入账。见 [当日记录](logs/CHANGELOG_2026-11-27.md) · [验收与余项](../PLAN_AI_ACCOUNT_EVIDENCE_20261127.md)。
+
+> **V4 记账边界收口（2026-11-25，PLAN_AI_V4_CAPTURE_BOUNDARY_HARDENING_20261125）**：候选窗口两侧对齐（分类 501 / 账户 100，超限统一 `AI_SCOPE_TOO_LARGE`）、`requireFinanceGrant` 改为装配期硬依赖（不再"漏传即跳过"）、`validateFields` 增加币种校验（显式非 CNY 拒绝，省略仍 CNY）。回归：V4 相关 5 套 49 项全绿；全量 309 套 6861 项仅 49 项既有基线失败。
+>
+> **确定性快路径增量（2026-11-25，本地实施 + 真机回测）**：新增 `src/modules/ai/service/fastpath/`（registry / capture / queryGrounded / supplement / finalize / zeroModel），V3 主编排只加一个 `fastpaths.tryRun(...)` 调用点与一处「0 模型工具调用」短路，失败一律 fail-open 回 V3。包含 FP-1 记账（顺带修「外币被按 CNY 入账」缺陷）、FP-2 待补补充轮（金额/日期/方向/支付方式）、FP-3 查询免生成（4 个专用模板 + 11 个通用条数句）、FP-4 零模型查询（显式数据集；影子模式先比对）、FP-5 记忆终态、FP-6 结构化预算直通。**默认全开**（不写即启用，显式 `0` 才关闭该条；`AI_FASTPATH_ALL=0` 一键全关；jest 环境默认关闭新增 5 条以保住模型路径的证据门覆盖），开关已写入 `.env.example`。真机回测（真实供应商 `sensenova-6.8-flash-lite` + 真实库）：FP-1 1 次调用出 3 笔卡；FP-3 3→1 次、188s→7.3s；**FP-4 0 次调用、295ms**；**FP-6 0 次调用、256ms**；FP-5 3→2 次；外币句不再进 capture。0 模型轮回执新增服务端标记 `request.zeroModel`（前后端同步校验）。离线全量 308 套 6858 项仅 9 套 49 项失败且均为既有基线（`AI_FASTPATH_ALL=0` 复跑同样失败）。见 [PLAN](../PLAN_AI_V3_FASTPATH_EXTENSION_20261125.md)、[当日日志](logs/CHANGELOG_2026-11-25.md)。
+
+> **AI 数据策略四项落地（2026-11-23，本地验证）**：① **币种默认 CNY**（负责人拍板"没点名就 CNY、不猜"）——普通收支的币种决策改由服务器填（`semanticTaskPolicy.normalizeInterpretationCurrency`，在 schema 校验前生效，模型写的垃圾币种证据作废）；用户点名外币时**不改写**，交既有策略判定（普通记账不支持外币会明确报错），预算折算链不动。② **补充绑定到指定的那一笔**——新增 `pendingTransactions.resolvePendingItemIndex`（支持前端点的序号、原话「第N笔」「A/B/C+收支方向」、该笔备注/分类名；指认不出来返回 null → **不猜**），`v3Service` 把本轮补齐的字段并进那一笔的待补项（金额/方向/币种保持原值、证据沿用该笔原始来源），前端待补齐卡点某笔后下一轮请求带 `pendingItemIndex`。③ **数据集开放给 AI 看完整结构**——`card-cards`/`account-balances` 的 `name` 改「银行·卡类型·尾号」，新增 `alias`（可筛选）与 `cardTypeName` 两列；内部索引（`cardId`/`sort`）仍不出站，模型只用 `r_xxx` 候选柄。④ **候选可按区间取到第 58 张**——`list_choices` 新增 `offset`（0..1000）、`limit` 上限 200，候选 SQL 窗口 101→1000，回执 `totalCount` 给出过滤后总条数。回归：api 定向 5 套全绿、web **654/654**、api 全量 **6786 项仅 8 套 34 项失败（=既有并行在途基线，零新增失败）**。[当日日志](logs/CHANGELOG_2026-11-23.md) · [架构与思路](../workflow.md)。
+
+> **AI 对话内记账 V4 服务器端切笔与方向锚定（2026-11-22 傍晚，本地验证）**：实机会话 `8aa5bbb5` 证明上一轮三个修复全部生效（卡片真的落库送达、账户自动命中「中国工商银行·信用卡·尾号6036」、banks 候选组有数据），但暴露两个新问题——**3 笔只认出 1 笔**（capture 审计 count=1）且**方向判成"收入"**（原话是"花了"）。根因：弱模型把多笔并成一笔；语义提取提示词只写 `direction:0或1` 却没说 0=支出、1=收入。修复改为**服务器端切笔**（新建 `api/src/modules/ai/v4/split.js`）：① 从原话取交易金额序列，排除日期数字（11月22号）、卡尾号/卡号、余额额度语境数字、以及"其余金额之和"这种合计数；② **金额序列是权威**，笔数由服务器定，模型给的字段按位置借用，分类只保留模型明确给出的那几笔、其余留空让用户在卡片上选（宁可问、不猜）；③ 方向按**金额所在小句**的收支动词锚定（原话"花了/买了"→0 支出），小句与整句都无动词才采信模型方向；切笔后仍受 `MAX_CAPTURE_ITEMS=5` 护栏，提示词补 direction 语义。新增 ⑬⑭ 两项用例，套件 **16/16 全绿**；全量 `npm run test:ai` **6781 项仅 8 套 34 项失败，与既有基线逐套一致 → 零新增失败**。
+
+> **AI 对话内记账 V4「卡片生成了却送不到」修复（2026-11-22 傍晚，本地验证）**：实机反复出现"账户选不明白"，真库取证发现 **V4 卡片每次都生成成功，但落库回执失败被整笔回滚**——`ai_call_log` phase='v4-capture' 先 status=ok（captureId 有效）再同一毫秒 `AI_RECEIPT_UNAVAILABLE`「AI 草稿回执未保存，本次创建已回滚」，用户收到的永远是降级后的 V3 待补齐卡（5 轮 provider、3 分钟）。根因：`requestGuard.saveV3Recovery` 的落库条件含 `provider_calls=?`（取回执的 `request.providerCalls`），而 `ai_request_run.provider_calls` **只有经预算闸门 `budget.invoke` 才 +1**——V4 的语义提取此前是裸 provider 调用，库里 0、回执写死 1 → 匹配 0 行 → 回滚；附带这次真实付费调用未计入每日额度。修复：短路调用改经 `budget.invoke`，回执 `providerCalls` 改用闸门真实计数 `budget.calls`（与 V3 主链同口径）；并修另一处同源缺陷——模型把数组包在对象里（`{"items":[...]}`）时只认顶层数组会把 3 笔并成 1 笔（实机 count=1），现可从 items/transactions/records/list/data/result 取数组，提示词补「只输出 JSON 数组本身」。**测试夹具同步改为忠实模拟真实回执条件**（providerCalls 与闸门计数不符即抛 AI_RECEIPT_UNAVAILABLE），新增 ⑪⑫ 两项用例，套件 **14/14 全绿**；并实测「临时回退修复 → 用例立刻变红 → 恢复 → 全绿」，证明该守卫真盯着这个 bug。全量 `npm run test:ai` **6779 项仅 8 套 34 项失败，与既有并行在途基线逐套一致 → 零新增失败**。实机验收请**开新对话**（旧会话已被 pending 批次占住，续接轮 V4 不接管）+ 重启 API。
+
+> **AI 卡识别口径改造 + LIMIT 白名单（2026-11-22，本地验证）**：按负责人口径，卡的识别主键改为「**尾号 > 银行(+卡类型) > 别名**」，别名只作最后兜底。真库证据：用户 81 张有效卡中 **48 张没有别名**（别名不具备主识别资格）、81 张全部 4 位尾号（`0000`×2 为占位）、**银行本身就是 `bus_category(type='bank')` 的一条分类记录**（47 条），收支分类 35 条且「转账」「提现」各 2 条同名不同 ID。改造内容：① 新增共享模块 `api/src/modules/ai/service/business/cardIdentity.js`（身份名 `银行·卡类型·尾号`、候选行转换、匹配优先级）；② 候选行结构化分列 `ref(ID)/name/bankRef/bankName/cardType/cardTypeName/tail/alias`，V4 另给 `banks`（银行分类）与 `cardTypes` 两组，**分类 ID 与实际名称彻底分开**；③ 银行名按共享别名口径归一——此前库里存「中国工商银行」而用户说「工商银行/工行」时，V3 银行过滤**直接查空**，已修；④ **LIMIT 白名单**：字典类数据（银行分类 / 卡类型 / 收支分类）不再受行数窗口限制（此前 `list_choices` 默认只给 30 行、上限 50 → 81 张卡时目标卡根本不在候选里，这正是模型说「没找到那张卡」的直接原因）；卡片明细仍保留窗口与护栏，可用 `bankName`/`cardType`/`filter`（含尾号与别名）收窄；⑤ V3 工具描述、卡片目标证明、`card-transactions`/`card-monthlyConsumption` 的卡定位同步新口径；前端账户下拉展示「银行·类型·尾号（别名 …）」。回归：新增 `aiCardIdentity` 7 项、定向 5 套 **136 项全绿**、web **654/654 全绿**；全量 `npm run test:ai` **6777 项仅 8 套 34 项失败，与既有并行在途基线逐套一致 → 零新增失败**。**边界**：只读数据集（`card-cards` 等）列结构未动（仍 name=别名 + bankName/tail，其提示词已声明不凭别名断定是哪张卡）；卡片明细仍受 limit 截断。[PLAN](../PLAN_AI_CARD_IDENTITY_STRATEGY_20261122.md) · [当日日志](logs/CHANGELOG_2026-11-22.md)。
+
+> **AI 对话内记账 V4 短路「闸门可达性 + 候选截断」修复（2026-11-22，本地验证）**：对话内记账短路（`taskContext.mode==='record'` → 一次模型调用提取语义值 → 服务器校验+候选匹配 → `captureCard` 子卡 → 确认出草稿）的闸门原先含 `!openMode`，而 `openMode = Boolean(request.mode)`，前端又恒定发送 `mode`——**operate（生活助手·操作模式，负责人实际记账入口）被整体排除**，该特性自上线起 `phase='v4-capture'` 审计与 `meta.business.captureCard` **全库 0 条**（真库只读取证），每轮都落回 V3「让模型自己写 evidence」的六层门循环被弱模型（sensenova-6.8-flash-lite）耗尽成 `AI_VALIDATION_EXHAUSTED`（最后一轮报 `interpretation.tasks[*].currency.decisionEvidence 应为对象`）。修复四处：① 闸门第⑥条改为 `!relaxedMode && (!openMode || request.mode === 'operate')`，只排除纯闲聊/分析（chat/analysis），放行 business（无 mode）与 operate——语义入口、授权前置（`authorize(['finance'])`，未授权仍降级出授权卡）、fail-open 降级全部不变；② V4 候选口径与 V3 `readRepository.choices`（confirm 端点接受的口径）对齐：原 `LIMIT 50`（无 ORDER BY）把该用户 81 张可见卡截到 50 张、**尾号 6036 的「超惠真金」被截掉**，现为 `status='正常'` + `ORDER BY c.sort, c.id` + `LIMIT 101` + 共享 `cardNameSql`/`cardBankJoin` 名称与银行名 + `dedupeCardNames` 去重，分类同样同口径（`isSupportedDraftCategory` + `ORDER BY sort,id` + `LIMIT 101`）；③ `matchAccount` 尾号改 3~4 位数字精确命中（避免 1~4 位尾号互相误配）；④ 语义提取提示词补「一个金额一笔 / 句尾账户适用每笔 / 没日期填 null」，`CAPTURE_PROMPT_VERSION` v4-capture-v1 → **v4-capture-v2**。回归：`aiV4ChatCapture` 补 ⑥~⑩ 五项新用例，套件 **11/11 全绿**，`aiCaptureReplay` 4/4；全量 `npm run test:ai` **6769 项仅 8 套 34 项失败，与既有并行在途基线（记 39 项）逐套一致 → 零新增失败**；web `npm run test:ai` 654/654 全绿（本次未改 web 代码）。**遗留（未修）**：`/ai/v4/capture/confirm` 未校验 finance 会话授权覆盖（上线时既有缺口）、V3 `currency` 证据仍需模型自写、全仓用例无一带 `mode`（open 模式测试盲区）。[PLAN](../PLAN_AI_V4_CHAT_CAPTURE_20261122.md) · [当日日志](logs/CHANGELOG_2026-11-22.md) · [V4 架构](../AI_V4_CAPTURE_ARCHITECTURE.md)。
+
+> **上下文摘要「站点默认」开关前端化（2026-11-19，本地验证）**：「设置 → AI 个性化 → 上下文」现并列**两个开关**——第一个是既有的「旧对话摘要（模型语义摘要）」（本人层），第二个紧随其后是**站点默认**（全站层，此前只有一行不可点的文字提示）。负责人拍板：无差别开放（单用户部署、无管理员体系）、只有开/关两态（无「跟随默认」第三态）、**缺省即开**。据此：`AI_CONTEXT_SUMMARY_MODEL_ENABLED` 的 env 缺省由关改为**开**（显式 '0'/'false' 才关），使 ai_config 该列 NULL、老库缺列、env 未设三种情况一律读作开且与前端显示一致；新增 `aiConfigStore.setContextSummaryModelEnabled`（写后**立即刷新 L1 缓存**，否则 60s 惰性 SWR 内前端显示与真实行为不一致；老库缺列抛 AI_CONFIG_REQUIRED）、`service.setSiteContextSummary` 与独立端点 `PUT /ai/site-config/context-summary`（与本人层 `/ai/preferences` 职责分离）。**顺带修正既有缺陷**：`getPreferences` 的 `siteDefault` 原取自含本人覆盖的 `effectiveEnv`，本人显式关闭时会误显示「站点默认：关闭」，已改为取不含本人覆盖的站点 env。真库验证：写 0 → 读回 0 且缓存立即生效 → 写回原值 1，**现场已恢复**。最新回归 API AI296套6660、unit309套6937、V3 62套1446、Web642 全绿；**未重启负责人 API**（重启后前端第二个开关才可用）、未执行迁移/真实供应商/生产。[PLAN](../temp/ALL_PLAN_md/PLAN_AI_CONTEXT_SUMMARY_SITE_SWITCH_20261119.md) · [当日日志](logs/CHANGELOG_2026-11-19.md#ai-上下文摘要站点默认开关前端化本地实施在线与生产待验)。
+
+> **上下文压缩审计问题修复（2026-11-19，本地验证）**：修复上一条修复项的**真库必现 P0 缺陷**——`v3-summary` lane 的 requestId 原为 64 字符，超过 `ai_request_run.id`/`ai_call_log.request_id` 的 CHAR(36) 列宽，真库严格模式下建闸落库直接 ER_DATA_TOO_LONG，**阶段二模型语义摘要在真库上 100% 静默失效**（供应商从不被调用故无额外费用，但摘要与审计日志双双落不下）。修复：哈希输入不变（重放墓碑语义不变）仅缩短输出长度至 36，新增 `SUMMARY_REQUEST_ID_MAX=36` 列宽契约常量与入队长度自检，并补契约单测——本次逃逸的根因就是无任何用例把长度当契约。同时把 origin 取值来源收敛为单一事实来源（SQL 与 JS 同源、同跳过空串），并按真库证据**推翻**原「统一 CAST(? AS JSON)」建议（该写法对纯文本摘要直接抛错且会存成 INTEGER/OBJECT，读回后被整条丢弃），改为保持直传并加注释固化。另清理 `PLACEHOLDER_PREFIX` 死常量、标注 `createDigestQueue` 真实语义、把摘要排序比较器改为全序。真库复验：修复后摘要 ID 长度 36，真实 requestGuard 端到端**建闸成功且 provider 被调用**（与 36 字符 UUID 对照组一致），修复前 64 字符对照组仍在建闸阶段被挡下；探针只读或显式清理，残留为 0。**负责人已重启 API（2026-11-19 15:44）并完成真机验证**：运行时确为修复版本（产出 36 字符 ID，同轮次稳定/异轮次相异），真库完整链路（真实服务+真实 requestGuard+真库，provider 换假实现故无真实付费调用）全链路贯通——闸记录 status=completed、`ai_message.meta.turnDigest` 真实写入中文摘要、两条审计 requestId 长度 36，64 字符对照组复现故障，四表残留为 0；重启后真库 v3-summary 仍 0 条系**尚无新的长对话**、触发前提未出现，非修复未生效，待真实长会话后按「调用日志 → v3-summary」观察。最新回归 API AI294套6648、unit307套6925、V3 62套1446、Web638 全绿；未改开关（站点默认仍为 1）、未执行迁移/真实供应商/生产。[审计修复PLAN（已归档）](../temp/ALL_PLAN_md/PLAN_AI_CONTEXT_COMPRESSION_AUDIT_FIX_20261119.md) · [审计报告](../temp/ai-temp/api-logs-archive/context-compression-audit-20261119/audit-report.md) · [当日日志](logs/CHANGELOG_2026-11-19.md#ai-上下文压缩审计问题修复本地实施在线与生产待验)。2026-11-17旧v4.43/默认关闭及“全链已接通”的记录保留为当时快照，以本条纠偏为准。
+
+> **上下文压缩修复（2026-11-19，本地验证）**：修正真实历史缺消息身份、水位线排序与单调推进、滚动窗口漏摘要、跨查询误折，以及模型摘要悬空接线/额度/清洗/实际超时缺口。对外摘要仍v1三字段、原文不删；模型摘要仅背景，不能替代任务原话或执行证据。本人开关 > 站点默认 > env契约不变，本次未改开关；签名v2分页只折已核实序列、v1仍可续查但不折。后台`v3-summary`与聊天共享原子日额度、日志/台账分列；完整适配JSON按96KiB软目标/1MiB硬限处理。最新回归API AI293套6641、unit306套6918、Web621全绿，隔离Web构建通过；本地真库/真实供应商/生产未验、负责人API未重启、PLAN不归档。[修复PLAN](../temp/ALL_PLAN_md/PLAN_AI_CONTEXT_COMPRESSION_REPAIR_20261119.md) · [当日日志](logs/CHANGELOG_2026-11-19.md#ai-上下文压缩独立复核问题修复本地实施在线与生产待验)。2026-11-17旧v4.43/默认关闭及“全链已接通”的记录保留为当时快照，以本条纠偏为准。
+
+- **SSE 续流与双端思考同步（2026-11-15，本地 GUI 已验）**：修正未注入 `resumeTurnStream` 的入口断点、误丢思考快照及重挂生命周期；GET `/ai/v3/turns/:requestId/stream?since=…` 按 owner/执行句柄隔离，恢复最新思考并续接，不重复模型调用。完整生产页面+真实路由+延迟假模型的 A/B 晚加入、刷新、离页重进、断线继续与终态一致通过；API294套6749/Web AI575项通过，Debug包已重打。旧“557/6693/16:00包已成功”不算通过。[当天日志与证据](logs/CHANGELOG_2026-11-15.md#sse-续流与双端思考同步重新验收替代此前未验收完成结论)。本地API当前30060 health200（17012随后退出并更替）；真实供应商/APP实机/生产待验，额外登录UI测试既有1红保留。
+
+- **能力问答最终复验（2026-11-15，v4.38已加载；仅本例）**：API10368→23776定向重启；[全API266套6257项](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/capability-v438-all.json)及[定向158项](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/capability-v438-focused.log)0失败/跳过。[三轮原页/DB确证](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/capability-live-proof.md)：第一能力句v4.37 `31a0409a` 1调用/0工具/0回流通过；第二深入句v4.37 `8ee9e10a` 2/0/1（claim.draft），能力门过但同名新预算邀约/币种重问质量失败保留；第三v4.38 `67e49dc5`（实际glm-5.3-flash，assistant708）1/0/0、本例能力解释质量通过，无重复创建邀约/创建参数索取/币种重问。原3预算未变、三轮新增proposal0。P4明细及已保存预算更新仍未接，不称深入登记功能已实现或全计划完成；[最终日志](logs/CHANGELOG_2026-11-15.md#all_feature-能力问答最终复验v438仅本例)。以下待验/旧计数均为当时快照。
+
+- **能力问答/深入登记续接（2026-11-15，v4.37源码）**：纯能力首轮无工具最终answer JSON，不恢复私人历史/索引/个性化/旧任务或后台画像；带日期/名称的能力讨论与具体礼貌请求分开，mixed实际查询仍保留任务。15动作合同派生能力目录，不新增工具/kind。原生预算已有明细，AI未接details/已保存预算更新，深入登记回原生入口、不得重复创建替代。旧13:10误读6条/6调用、13:19旧查询5调用后停止且无新提案；[取证](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/budget-capability-depth-20261115.md)、[模块边界](src/modules/ai/README.md#能力问答与深入登记边界2026-11-15v437源码)、[当天日志](logs/CHANGELOG_2026-11-15.md#all_feature-能力问答与深入登记边界v437源码实机待验)。[定向91项](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/capability-gate-proof.log)及[当前全API266套6257项](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/capability-final-all.json)0失败/跳过；本版未实际重启/实机复验，P4及全计划未完成。以下旧6234/6249等各为历史快照，不合计。
+
+- **最终追加复验（2026-11-15）**：原失败只读查询已在实际页面重新发送并通过，新request `84e88079-6ccc-4dc7-b5e5-7adc9f30dbd3`；[只读确证](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/live-query-proof-20261115-7d21716b/live-query-proof.md)。
+- 主请求3模型调用/0 output-recovery/69157 tokens，query_data 1/calculate 0；SQL摘要3项/4900。交通一笔是用户夜间已保存记录，三项均在此次查询前保存，此次未新增业务记录；持久assistant676实际status=completed、observedStatus=committed、observedVersion=3，产物GET200及页面refresh恢复通过。
+- API在running0时定向重启30208→32420并核实加载v4.36；实际最终protocol诊断为json_object/空tools，不称供应商用了json_schema或取得完整原wire。
+- 最新[全API结果](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/final-all-api.json)264套6234项0失败/跳过；Web555/0。以下shared-wave3 262/6178及未重启/实机0为此前快照，历史不合计；[当天日志](logs/CHANGELOG_2026-11-15.md)。
+- [Web隔离构建](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/web-build.log)及[WebView隔离构建](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/webview-build.log)通过；未覆盖APP assets、未打包或部署生产。
+- 仅P1首期原query实机通过，非全计划完成；全族P2–P5、新details、后台全服务调用/usage总账仍待完成，3次主调用不冒称全服务总量，续接以[活动PLAN](../PLAN_AI_ALL_FEATURE_BUSINESS_OPTIMIZATION.md)为准。
+
+- **ALL_FEATURE首期（2026-11-15，非全计划完成）**：[活动PLAN](../PLAN_AI_ALL_FEATURE_BUSINESS_OPTIMIZATION.md)覆盖18域79项，[P0库存](../temp/ai-temp/api-logs-archive/AI_全功能业务优化执行库存_2026-11-15.md)359行/79唯一项已核验；当前仍13工具/23数据集/15kind、日期14/8/1，不新增开放能力。P1共享当前artifact观察/模型投影与原CAS分离，新增只读`/conversations/:id/artifacts`及独立历史观察UI，query-only answer/chart按实际可信read选路；同因一次/总两次无进展恢复不洗白虚假写声明/非法chart，mixed预算/查询/记忆4回放、来源隔离与分角色完整原话归因已接。P2全23个version1读取含义合同附toolResult但不是read证明；P3原预算卡新方案内部锁/真实resolver/private一次policy绑定保持原ID/version/sourceDigest并要求重新核对（39测试），其余操作族、逐域查询口径与P4明细未完成。适配后实际protocol回调只记脱敏摘要/schema hash；最终[shared-wave3全API](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/shared-wave3-all.json)262套6178项0失败/跳过已含最新角色/协议接线，[Web](../temp/api-tools-oneoff/ai-all-feature-business-optimization-20261115/web-shared-state-final.log)555/0是离线结果、非新UI实机。源码prompt v4.36，本计划未重启API（最近核实负责人实例PID24668），新增真实模型/页面验收0，未生产/APP部署打包。见[合同](../Docs/docs/ai/validation-interaction-remediation.md)、[当天日志](logs/CHANGELOG_2026-11-15.md#all_feature-全功能业务优化首期非全计划完成)。此前wave2 260/6141及以下v4.35单项立即break/原卡新批准缺口等按当轮历史保留，不覆盖本条或当成全域验收。
+
+- **原生预算准备（2026-11-14；v4.35此次购物闭环通过）**：原12工具新增 `prepare_budget` 为13工具，23 datasets不变；ITEM `sourceRef + canonicalFields` 绑定真实身份、模型title不作身份键。成功 `nativeBudgetPrepared` 后 `v3Service` 立即 `break`，不执行同batch额外tool/副作用，不追加模型最终JSON；prompt限定当前单项，prepare的saved:false与之后原事务产pending卡/正式执行分开。新增5回归、native **14项**及core **259项**全绿，最终全API **251套5871项0failed/skip**：[结果](../temp/api-tools-oneoff/ai-budget-native-prepare-20261114/runtime/api-v435-all.json)。Web **591项**及[隔离构建](../temp/api-tools-oneoff/ai-budget-native-prepare-20261114/runtime/web-build.log)是本轮此前结果，本次未再次运行、未覆盖web dist/APP assets。原3次FAILED保留（首issue未打印不补断，第2次taskAmbiguous、第3次taskIdentity）；用户追加必要实机授权后，v4.34另有 `0fd89e9f-fdc9-4d52-ab6f-07574ded055d` 授权不足、`638097b2-b2a8-4990-a722-8cc1c6c8d42a` 取消（非代理确证发起）、`4eafe060-3a42-409d-91ff-46dbf22f6a8c` 同batch购物＋交通第一输入合法但第二冲突整轮无卡，不推定操作者。主代理定向重启API **20928→12892**、[实际日志](../temp/api-tools-oneoff/ai-budget-native-prepare-20261114/runtime/api-v435-stdout.log)加载v4.35；原实际页面原样send request **`ff981353-a58e-453f-9cec-ac0034aefe4b`**，实际SenseNova / token.sensenova.cn / sensenova-6.8-flash（非UI旧Qwen，代理未切）。1主生成call、1购物prepare，pending **`ea726024-952e-48db-96c6-eb83e11fd562` v1**→GUI核对v2→确认执行/最终弹窗→**committed v3**，receipt recordId **`89b84843-d4bd-45b9-b28c-d7cd28c7aa5f`**。mock真实购物 `2026-11 测试出游-购物预算` / 买 / 1000.00 / 月 / 2026-11-20 / used0，notes `原币种 HKD；按人民币预算数值登记，未进行汇率换算。`，policy HKD/CNY/1000/noConversion；购物record1/proposal1、餐饮预算不变、无trip交通新增。原会话refresh同卡详细“操作已完成 · 回执89b...”且无执行按钮；finance真实菜单预算表→`/finance/budget`并refresh，唯一购物/2026-11-20/购物/月度/¥1000.00/used0，**两处GUI通过**，非API取数替代预算页。guard主聊天call1 usage23817，同request另有非stream usage3107，服务日志共2 provider starts/ **26924 tokens**，用途不明，不编造画像或说全服务只有1次；review/execute之后无新provider调用证据，无货币费用回执。三层授权/方案决定/正式确认、typed完整USER item parser限制、`budget.details`未接及旧原卡实质编辑后新批准缺口仍保留。此次购物成功不扩为泛化/生产/APP验收。本次仅文档、不改业务代码或操作测试/进程/浏览器/模型/SQL，不改PLAN/actual-acceptance/closeout/memory。见[合同](../Docs/docs/ai/semantic-task-policy.md)、[本轮日志](logs/CHANGELOG_2026-11-14.md#ai-原生预算准备prepare_budget失败保留与v435购物闭环)、[后续证据](../temp/api-tools-oneoff/ai-budget-native-prepare-20261114/native-live-followup.md)、[落库/调用确证](../temp/api-tools-oneoff/ai-budget-native-prepare-20261114/native-v435-commit-proof.json)、[完整实机记录](../temp/ai-temp/api-tools-oneoff/ai-budget-native-prepare-20261114/actual-acceptance.md)。以下首期/历史计数保留，不合计定向或冒称全系统修完。
+
+- **语义任务与预算方案首期（2026-11-14）**：版本化interpretation理解自然要求/指代/条件决定，服务器保存具体任务及方案；用户已给人民币备用口径+原港币备注时直接生成待核对购物预算，正式执行仍原ID/版本核对。最终API AI **249套5732项**、Web **591项**全通过，sourcepin52项及隔离GUI/构建通过。已注册可协商规则目前仅预算数值口径，不是任意规则豁免；真实LLM与原事故全序列在线尚未验，未付费、未部署、未更新APP资产/打包。见[合同](../Docs/docs/ai/semantic-task-policy.md)、[当日日志](logs/CHANGELOG_2026-11-14.md#ai-语义任务与预算具体方案首期)、[活PLAN](../PLAN_AI_SEMANTIC_TASK_POLICY.md)。
+
+- **全场景校验交互修复（2026-11-14）**：静态安全反馈、真实业务片段隔离、金额证据分域与最终呈现同源、基金逐日期配对、预算可信分项单卡续接已落地；最终API AI **246套5670项**、Web **577项**全通过，隔离Browser Use实际组件/真实V3编排与Web/WebView构建通过。预算选择零模型调用，正式登记仍原卡核对执行；来源日期/原卡摘要/CAS/取消/过期/外币边界不放宽。未付费调用、未生产写入、未同步APP内嵌资产或打APK、未提交推送。见[实施合同](../Docs/docs/ai/validation-interaction-remediation.md)、[当日记录](logs/CHANGELOG_2026-11-14.md#ai-全场景校验与数据交互修复本地实施验收)、[活PLAN](../temp/ALL_PLAN_md/PLAN_AI_VALIDATION_AND_INTERACTION_REMEDIATION.md)。
+
 - **服务与目录**：Node/Express 服务入口为根目录 `app.js`，业务路由为 `/api/v1`；`/api/health` 为不查库的公开探活，静态文件为 `/api/public`。20 个业务模块、23 个路由组；实际目录与工具入口见下方。
 - **AI 当前主流程**：文字聊天统一走 `/api/v1/ai/v3/chat` 或 `/v3/chat/stream`；旧 `/chat`、`/ocr`、`/v2/*` 已退役。受控查询、确定性计算、草稿/提案、联网搜索、长期记忆和用户画像均有独立边界，业务正式写入仍须人工确认。
 - **配置**：`AI_MODE=disabled` 可先启动基础服务；开启 AI 需同库独立只读 `AI_DB_*`，用户连接在设置页加密保存。额度及超时优先级为本人设置 > `ai_config` > env > 代码缺省，不能把模板回退值当当前站点实际预算。
+- **调用额度调测（2026-11-14）**：「额度与超时」新增每请求模型1～20/工具1～50次（默认5/8），两表落库、本人覆盖、后续请求冻结预算，旧客户端和回执兼容。开发库021迁移、真实页面保存/刷新/恢复、隔离真库10项验证完成；API240套5438、Web513通过，主站/WebView构建及APP46资源核验完成；用户追加测试数据禁止C盘已落实启动TEMP与显式Jest缓存到工作区D盘、真库/记忆目录隔离并完整复验。启动模板漏项已补齐并验证健康端点200；生产、付费模型及APK未执行。见[当日日志](logs/CHANGELOG_2026-11-14.md#ai-每轮模型工具调用上限落库与用户调测)及[完成计划](../temp/ALL_PLAN_md/PLAN_AI_TURN_CALL_LIMITS.md)。
 - **阶段记录**：2026-11-13 第一阶段阶段性收尾，既有独立记录为 API 232 套/5266 项、Web 501 项、隔离真库 10 项及商汤定向 8/8。此处引用已有验收，不是本次文档更新重新测试；搜索真源、生产开闸、其他供应商及全量黄金集不在该结论范围。详见 [当日变更](logs/CHANGELOG_2026-11-13.md#第一阶段阶段性收尾与独立校验) 与 [阶段收尾证据](../temp/api-logs-archive/ai-stage1-closeout-20261113/STAGE1_CLOSEOUT.md)。
 
 ## 历史交接与验收索引
 
 以下按各轮当时的版本与范围保留，旧失败、测试计数、运行库及待办状态不代表当前结论；当前使用以目录、配置说明和上述最新阶段记录为准。
+
+> **AI 卡指代可识别化（2026-11-14）**：查数 dataset（account-balances/card-cards/card-monthlyConsumption）行补 `bankName`/`tail`（REGEXP 守卫，裸 last4_no 投影禁令不变），提示词 v4.29 规定提卡格式「别名（银行名·卡类型·尾号后四位）」；name 本体与 web 端零改动。aiBusinessRead 35/35、涉卡批次 256/256 全绿；全量失败与基线逐字一致（并行在途 claims/recovery 手术既有 27 项，本次零新增）。见 [变更与验证](logs/CHANGELOG_2026-11-14.md) 与 [计划](../temp/ALL_PLAN_md/PLAN_AI_CARD_DISAMBIGUATION.md)。
 
 > **AI 画像实机修复（2026-11-13）**：修复 30 秒硬截止与兼容网关思考耗尽输出，同步容量、冷却和有界重建游标。72 条合成历史约 3.5 秒生成 6 项，原话及持久化通过；API 228 套 / 5227 项、Web 451 项及构建通过。本地 5173／7788 已加载；远端部署、完整登录握手及手机界面未验收，无新增权限。证据及本轮 5 次真实调用见[最终记录](logs/CHANGELOG_2026-11-13.md#ai-画像实机修复与最终验收)与[模块说明](src/modules/ai/README.md#记忆用户画像与自定义规则)。
 
@@ -50,11 +141,21 @@
 
 > **AI交接接手审计（2026-11-12）**：live补种子七数据集已过真实SQL回读；web_search自建执行器已实施（仅chat、脱敏、轮内2次、有界当日缓存、ai_config跨进程原子日额度、安全来源引用、不进账本证据）。修复读取已保存记忆误判写操作及eval未入默认回归/数字substring误放行。当前未配AI_SEARCH_*，真搜索源验收待配置；D和生产计划已纠正危险引用、仍按门槛执行。见 [接手审计记录](logs/CHANGELOG_2026-11-12.md)、[搜索计划](../temp/ALL_PLAN_md/PLAN_AI_WEB_SEARCH.md)、[D计划](../temp/ALL_PLAN_md/PLAN_AI_PROACTIVE.md)、[生产计划](../temp/ALL_PLAN_md/PLAN_AI_PROD_ROLLOUT.md) 和 [总计划§11](../temp/ALL_PLAN_md/PLAN_AI_AGENT_CAPABILITIES.md#11-live-评测种子补齐2026-11-12-立项--小项建议最先跑)。
 
-> **三年单用户 Mock 数据库（2026-11-12）**：当前 API 已切到独立 `live_mock_20261112`（仍用端口7788），覆盖2023-11-12至2026-11-12的42表结构及13038条业务模拟数据。AI会话/消息/草稿/审计历史已清空，原库5个接入商地址、模型、加密Key及生效项迁移到mock_life。HTTP登录、PIN、账务、配置及空会话检查通过。生成器默认不再生成AI历史。使用方法见 [生成工具](tools/mock/README.md)、[本次数据包](../temp/mock-databases/live_mock_20261112/README.md) 和 [变更记录](logs/CHANGELOG_2026-11-12.md)。
+> **AI 只读数据源归位 live_dev（2026-11-20）**：AI 只读连接与业务主库统一指向 `live_dev`（此前误指向 `live_mock_20261112` 快照库，AI 看到的账与网站不是同一份）。该 mock 库已于 2026-11-20 删除（删除前已校验 `temp/mock-databases/live_mock_20261112/database.sql` 的 SHA-256 与清单一致，可原样还原；MySQL 删库不回收授权，残留的 18 条孤儿授权已 `REVOKE`）。`ai_readonly` 现只剩 `live_dev` 18 张业务表 SELECT，无其它库授权。新增 `tools/ai-db-account-provision.js` 负责 AI 只读/读写账号的建号、授权、密码轮换与冗余授权回收。详见 [当日变更](logs/CHANGELOG_2026-11-20.md) 与 [PLAN](../temp/ALL_PLAN_md/PLAN_AI_DB_ACCOUNT_PROVISION_20261120.md)。
 
 > **AI 失败气泡位置修复（2026-11-12）**：迟到的错误与回执固定更新原请求，按发送时序保持用户原话和回复相邻；刷新 journal、显式续跑及跨端历史采用同一锚点。后端保存原请求时间，消息 ID 继续仅作增量游标。无需数据库结构迁移。见 [变更与验证](logs/CHANGELOG_2026-11-12.md)。
 
 > **AI 正文图表与业务 chart 并存（2026-11-12，追加172纠偏，v4.26）**：Markdown `mermaid` 围栏支持七种结构图及 `xychart(-beta)` / `pie`，正文柱状/折线/饼图标注“AI 正文图表”；业务 chart 继续绑定真实取数、服务端重建标题并 fail-closed 校验，open 模式仍纯文本 finalize。正文图表用 `mermaid@10.9.3` strict 配置，移除配置指令后经 `sanitizeMermaidSvg` 消毒。原“禁止正文数据图”已被本轮用户要求覆盖；相关测试215/215、真实模型回复及350px组件页面验收通过，web生产构建成功；全量基线仍有API 7项/web 5项失败。证据见 [当日变更记录](logs/CHANGELOG_2026-11-12.md) 与 [PLAN §9](../temp/ALL_PLAN_md/PLAN_AI_CHART_ALL_MODES_MERMAID.md#9-本轮纠偏markdown-正文数值图与业务-chart-并存2026-11-12)。
+
+> **柱状/折线完整大画布纠偏（2026-11-19）**：全屏是完整图的观察窗口，不是将图再压成屏宽。XY内容自适应画布保留全部X/Y标签、标题与数据，超窗口用平移/0.4～5倍缩放查看，消息小图配置不变。首版“屏幕尺寸+抽稀”未满足负责人目的，旧608/608仅历史结果；本批定向31/31、test:ai619/619及真实组件浏览器长X/Y交互/几何通过，视觉/APP实机待验，详见 [完整大画布记录](logs/CHANGELOG_2026-11-19.md#柱状折线全屏预览完整内容大画布纠偏)。
+
+> **chat-demo 模式借鉴 P1 统一过程时间线（2026-11-19，已验收转正）**：不换框架，仅移植 DeepSeek chat-demo 交互模式。AssistantProcessArea（思考+处理步骤合一折叠区、动态阶段标题+shimmer+阶段轮播、思考 Markdown 化走 sanitize 管道）已转正为 /ai 默认渲染；patternLab 开关、/ai-pattern-lab 试点路由、旧 thinking-block/act-toggle 全部移除；aiMarkdown 文本缓存+reveal 节流（终态逐字节不变）。转正回归 tests 687 项 684 过（3 失败为并行在途文件），/ai 实测完整生命周期 console 零错误、390/320 探针 40px 触控无溢出；未改后端、未打包提交。详见 [P1 记录](logs/CHANGELOG_2026-11-19.md#chat-demo-模式借鉴-p1-统一过程时间线已验收转正) 与 [PLAN（已归档）](../temp/ALL_PLAN_md/PLAN_AI_CHAT_DEMO_PATTERN_BORROW_20261119.md)。
+
+> **chat-demo 模式借鉴 P2 引用角标+来源面板（2026-11-19，实施回测归档）**：done 回执只增不改加 `sources`（服务端已清洗投影，无搜索轮不带键）；正文 URL 映射 `<sup>[n]</sup>` 角标（代码围栏/前缀 URL 不误伤，同一 marked→sanitize 管道），VanPopup 底部来源面板 + 「来源 · N」入口 + 过程区轮播真实搜索词；历史恢复第一版不回传 sources。api test:ai 6648/6648、web test:ai 629/629（全目录 3 失败=既有基线）；真供应商全链路与真机 390/320 观感留负责人验收。详见 [P2 记录](logs/CHANGELOG_2026-11-19.md#chat-demo-模式借鉴-p2-引用角标来源面板实施回测归档) 与 [PLAN（已归档）](../temp/ALL_PLAN_md/PLAN_AI_CHAT_DEMO_P2_CITATIONS_20261119.md)。
+
+> **chat-demo 模式借鉴第三批：P3-A 规则表化 + 代码块标题栏（2026-11-19，实施回测归档）**：轮次失败码资格收拢为 `turnContinuationPolicy.js` 单源表（未知码 fail-closed、表冻结、行为与原 INTERRUPTED 白名单逐项一致），interruptedTurnRecovery/aiInterception 改接线；正文代码块抽段 AiCodeBlock（语言名+复制标题栏，textContent 插值零注入面），AiMermaid 加图⇄代码双态开关。会话草稿核实为既有功能（journal 统一 watcher 已全覆盖），撤销重复实现。api test:ai 6656/6656、web test:ai 641/641（全目录 3 失败=既有基线）。真续写（方案 B）未做需动 v3 编排另行评审。详见 [第三批记录](logs/CHANGELOG_2026-11-19.md#chat-demo-模式借鉴第三批p3-a-规则表化--代码块标题栏实施回测归档) 与 [PLAN（已归档）](../temp/ALL_PLAN_md/PLAN_AI_CHAT_DEMO_P3A_AND_UI_20261119.md)。
+
+> **chat-demo 模式借鉴第四批：P4 折中重生成同组并存 + 版本切换器（2026-11-19，实施回测归档）**：重生成不再覆盖旧答案——assistant 行 meta 加 `regeneratedOf` 指针（轻校验 fail-open），历史上下文投影按指针链剔除旧行（**同时修掉现状重生成后同问两轮都进上下文的隐性重复**，下游线性假设零改动）；前端 regenVersions 快照 + `<1/N>` 切换器（纯展示态，历史视图隐藏操作按钮），恢复按链尾分组。跳过编辑提问改字与全量树形化；第二设备平铺、快照最小字段为 MVP 边界。api test:ai 6666/6666、web test:ai 646/646（全目录 3 失败=既有基线）。详见 [第四批记录](logs/CHANGELOG_2026-11-19.md#chat-demo-模式借鉴第四批p4-折中重生成同组并存--版本切换器实施回测归档) 与 [PLAN（已归档）](../temp/ALL_PLAN_md/PLAN_AI_CHAT_DEMO_P4_MIN_BRANCHOF_20261119.md)。
 
 > **AI 本轮意图与话题隔离（2026-11-12）**：修复保存图表偏好、询问工具能力及反馈误恢复旧查询；显式新话题保存断点，任务/日期/图表/待补意图恢复不跨界。混合查询保留记忆实际回执，历史增加有界工具事实摘要。无需数据库结构迁移。详见 [变更与验证](logs/CHANGELOG_2026-11-12.md)。
 
@@ -142,7 +243,7 @@
 
 > **金额精度修复（2026-11-06）**：修正四位截断时的浮点倍率误差，避免39.91显示/折算成39.9099；真实四位小数仍保留。修复全额还款填值与信用金额输出边界。详见 [金额精度修复与真库核查](logs/CHANGELOG_2026-11-06.md)。
 
-> **AI 表增量迁移（2026-11-06）**：补齐 [018_ai_persistence.sql](mysql/migrations/018_ai_persistence.sql)，创建草稿、会话与消息三表，支持已有环境幂等升级。详见 [MySQL 升级说明](mysql/README.md) 和 [迁移补齐日志](logs/CHANGELOG_2026-11-06.md)。
+> **AI 表增量迁移（2026-11-06）**：补齐 [018_consolidated_20261212.sql](mysql/migrations/018_consolidated_20261212.sql)（原 `018_ai_persistence.sql`，2026-12-12 已并入合并脚本），创建草稿、会话与消息三表，支持已有环境幂等升级。详见 [MySQL 升级说明](mysql/README.md) 和 [迁移补齐日志](logs/CHANGELOG_2026-11-06.md)。
 
 > **AI 业务开放规划（2026-11-06）**：已按负责人新意见及实际还款/精密执行排除、OCR不落盘决定，完成三子代理分析和[最终PLAN与跟踪溯源](../Docs/docs/ai/PLAN/README.md)。新增业务尚未实施；详见 [规划日志](logs/CHANGELOG_2026-11-06.md)。
 
@@ -277,6 +378,7 @@ api/
 │
 ├── tools/                      # npm 引用脚本与长期运维工具（不是 scripts/）
 │   ├── env-check.js            # 环境变量与数据库连接检查
+│   ├── ai-db-account-provision.js # AI 只读/读写数据库账号供给：建号/授权/轮换密码/回收冗余授权
 │   ├── ai-capability-check.js  # AI 工具定义/校验/分发接线检查
 │   ├── ai-memory-backup.js     # 记忆/个性化加密备份与新目录恢复
 │   ├── mock-database.js        # 独立 Mock 数据库生成/校验入口
@@ -459,7 +561,6 @@ AI 路由的 `/v3` 表示聊天协议版本，项目公共前缀仍是 `/api/v1`
 | 数据库备份 | mysqldump 3.2.0 | 数据库导出 |
 | 压缩 | adm-zip / archiver | ZIP 归档 |
 | 测试 | Jest 29.7.0 | 单元测试 / 集成测试 |
-| 热重载 | nodemon 3.1.0 | 开发模式自动重启 |
 | HTTP 客户端 | axios ^1.16.1 | 外部服务与 AI 供应商请求 |
 | 会话 | express-session ^1.18.0 | 会话支持 |
 | 其他 | nanoid, uuid, crypto-js, dayjs | ID 生成、加密与日期处理 |
@@ -515,9 +616,12 @@ cp -n .env.example .env
 | `INSTALLMENT_GRACE_DAYS` | 分期宽限天数（超期未入账则作废） | 30 |
 | `INSTALLMENT_SCAN_INTERVAL_MS` | 分期定时扫描间隔（毫秒） | 6 小时 |
 
+> **配置编排（2026-11-20）**：`.env` 与 `.env.example` 已按「启动门禁 → 服务器 → 数据库 → 会话/加密 → 邮件 → 地图 → AI → 安全风控 → 其它」重排，每个键都有一行作用说明。模板头部图例：`*`=必填（缺失则 `env-check` 报错、启动被拦）、`★`=生产必填（占位或不足 32 位随机串 → 生产拒绝启动）、留空=可选（代码有安全默认值）、条件必填=按开关触发（`AI_MODE=deepseek` 时的 `AI_DB_*`、`INIT_ENABLE=true` 时的 `INIT_ADMIN_*`）。源码用到的 88 个环境变量键在模板中**全部有文档**（`node tools/env-check.js --example` 强制校验），真实密钥一律只放 `.env`（已被 `.gitignore` 排除）。
+
 #### AI 配置与预算
 
 - **先启动基础服务**：模板 `AI_MODE=disabled`。需要 AI 时改为 `deepseek`（兼容开关名，不限定实际接入商），按 [数据库说明](mysql/README.md) 配齐 `AI_DB_HOST/PORT/NAME/USER/PASSWORD`；`AI_DB_NAME` 必须与 `DB_NAME` 同库，账号必须独立只读，不能复用 root 或业务写账号。
+- **只读账号可以自动建**（2026-11-21）：`.env` 里临时填一次 `AI_DB_ROOT_USER` / `AI_DB_ROOT_PASSWORD`（数据库管理员凭据），重启 API 即自动建号、授权 18 张业务表、实连验证，**验证通过后自动把这两行从 `.env` 删除**；账号已就绪则完全跳过（幂等）。不就绪又没有管理员凭据时只告警不阻塞启动；有管理员凭据却失败则 fail-fast 拒绝启动。详见 [ENV_SETUP](ENV_SETUP.md#自动引导一次性管理员凭据)。
 - **连接配置**：用户在「聊天设置 → AI 连接设置」填写地址、模型、Key，保存到加密的 `ai_provider_profile`。旧 `AI_API_KEY/AI_BASE_URL/AI_MODEL/DEEPSEEK_*` 不是当前用户聊天配置入口。
 - **额度与时限**：本人设置 > 数据库 `ai_config` > env > 代码缺省。当前五项站点初始值与可调范围见 [AI 额度说明](src/modules/ai/README.md#用户额度与超时2026-11-13)；既有数据库非空配置会保留，不用 `.env.example` 的低额度回退描述实际运行上限。
 - **联网搜索**：站点代配 `AI_SEARCH_BASE_URL/API_KEY/PROVIDER` 三项同填或全空；DeepSeek/智谱可复用聊天连接 Key。无论来源如何配置，仍需用户开启联网并具备有效会话 `webSearch` 子授权；有配置不等于获得调用或计费授权。
@@ -573,14 +677,14 @@ mysql -u root -p live < mysql/live.sql
 npm run env:check
 npm run env:check -- --db
 
-# 开发模式（nodemon 热重载）
+# 开发模式（node 直启，无热重载；改代码后手动重启）
 npm run dev
 
 # package.json 中 start 与 dev 相同，非生产守护
 npm start
 ```
 
-> 生产环境建议直接用 `node app.js` 交给进程守护（pm2/systemd），不要用 nodemon。从 API 根目录启动；进程环境变量优先，`NODE_ENV=production` 不会自动改读 `.env.production`。
+> 开发与生产都直接用 `node app.js`；开发无热重载，改代码后手动重启。从 API 根目录启动；进程环境变量优先，`NODE_ENV=production` 不会自动改读 `.env.production`。
 
 服务启动过程:
 1. 启动前检查必填配置、端口、地址、密钥及 AI 条件，错误则退出。
@@ -614,6 +718,7 @@ npm run test:ai:shared      # 共享读层、预览、动作、guard 与显式�
 | `npm run env:check:example` | 检查源码使用的环境变量是否纳入模板，不连库、不调用模型 |
 | `npm run ai:memory:backup -- backup <源目录> <新归档>` | 加密备份；另支持 `verify <归档>`、`restore <归档> <新目录>`。记忆与个性化需分别归档、配套恢复，先读运行手册 |
 | `npm run mock:db` / `npm run mock:db:verify` | 独立 Mock 数据生成与校验，参数及输出位置见 `tools/mock/README.md`；生成不等于导入或切换运行库 |
+| `node tools/ai-db-account-provision.js plan\|apply\|rotate\|prune\|drop` | AI 只读/读写数据库账号供给：`plan` 只读盘点、`apply` 建号并授 18 张业务表 SELECT、`rotate` 轮换密码、`prune` 回收非目标库冗余授权（默认 dry-run）、`drop` 删账号（须 `--yes`）。密码只接受 `--password-env=<环境变量>` 或 `--generate`，不接受命令行明文；只做账号与授权操作，不触碰业务数据 |
 
 具体前置条件见 [测试说明](tests/README.md)、[黄金评测说明](tests/eval/README.md) 和 [试行手册](../Docs/docs/ai/trial-runbook.md)。本项目没有 npm `build` 脚本。
 
@@ -664,7 +769,9 @@ modules/{模块名}/
 
 | 日期 | 内容 |
 |------|------|
-| 2026-11-13 | [主 README 目录/入口更新、环境配置、AI 个性化、重启恢复、试行基础与阶段性收尾](logs/CHANGELOG_2026-11-13.md) |
+| 2026-11-15 | [启用json_schema偏好及定向重启（现GLM适配仍降级json_object）、工具边界/币种锚点历史、ALL_FEATURE首期与查询复验、v4.38能力解释原页复验及第二轮质量失败保留、API266套6257项/定向158项全绿，P4明细未接](logs/CHANGELOG_2026-11-15.md) |
+| 2026-11-14 | [原生prepare_budget与13工具、原失败保留及v4.35购物实机闭环、API251套5871项、语义预算方案、校验交互修复、恢复协议与调用额度](logs/CHANGELOG_2026-11-14.md) |
+| 2026-11-13 | [主 README 目录/入口更新、环境配置、AI 个性化、重启恢复、试行基础与阶段性收尾、APP AI 额度与超时接入](logs/CHANGELOG_2026-11-13.md) |
 | 2026-11-12 | [大范围查询、正文图表、实时思考、待补恢复、数字证据门与 Mock 数据库](logs/CHANGELOG_2026-11-12.md) |
 | 2026-11-11 | [V3 服务拆分、旧编排清理、聊天模块化、传输恢复与业务卡片收口](logs/CHANGELOG_2026-11-11.md) |
 | 2026-11-10 | [AI 一阶段加固、进程/供应商验收、跨设备同步、请求准入与能力计划](logs/CHANGELOG_2026-11-10.md) |

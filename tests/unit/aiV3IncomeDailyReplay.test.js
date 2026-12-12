@@ -1,8 +1,9 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
-const { fixture, calls, final, now } = require('../fixtures/aiV3MemoryFixture');
-const { queryDataDefinition } = require('../../src/modules/ai/service/modelToolDefinitions');
-const { validateTool } = require('../../src/modules/ai/service/v3Tools');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
+const { fixture: baseFixture, calls, final, now } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const { queryDataDefinition } = require('../../src/modules/ai/service/orchestration/modelToolDefinitions');
+const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
 const scope = { startDate: '2026-06-01', endDate: '2026-06-30' };
 const input = messages => JSON.parse(messages.find(item => item.content?.startsWith('TASK_INPUT:\n')).content.slice(12));
 
@@ -59,7 +60,7 @@ test('income ordering is published only for daily aggregates and passes its exac
 test('unpriced income cannot finalize as the full-range income champion', async () => {
   const f = setup({ unpricedCount: 1 });
   const result = await f.send('2026年6月收入最多的是哪一天？');
-  expect(result.request.providerCalls).toBe(3);
+  expect(result.request.providerCalls).toBe(3 + f.audits.filter(entry => entry.phase === 'output-recovery').length);
   expect(result.datasets[0].queryMeta.rankingComplete).toBe(false);
   expect(result.answer).toMatch(/已定价记录中，收入最多的一天是/);
   expect(result.answer).not.toMatch(/至 2026-06-30，收入最多的一天是/);

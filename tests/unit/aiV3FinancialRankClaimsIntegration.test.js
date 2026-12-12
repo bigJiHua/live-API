@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {fixture,calls,final}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture,calls,final} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const capture=require('../fixtures/aiFinancialRankFixture.json');
 function setup(answer){const f=fixture([calls('query_data',{datasetId:'finance-daily',startDate:'2026-06-01',endDate:'2026-06-30',limit:50}),(_,messages)=>{const tool=messages.filter(item=>item.role==='tool').map(item=>JSON.parse(item.content)).find(item=>item.datasets?.length);return final({...capture.output,answer,chart:{...capture.output.chart,queryId:tool.datasets[0].queryMeta.queryId}});}],{clock:()=>new Date(capture.dataset.asOf),memoryStore:{list:jest.fn(async()=>({files:[],warnings:[]}))}});
  f.repository.query.mockImplementation(async(_,input)=>{const d=structuredClone(capture.dataset);d.queryMeta.queryId=input.queryId;return{scope:input.scope,datasets:[d],choices:{},asOf:d.asOf};});return f;}
@@ -12,7 +13,7 @@ test('actual C04 passes actual combined V3 service with all 30 row facts and cha
  expect(result.answer).toContain('全月收入最高');expect(result.answer).toContain('净结余最多');
  const saved=f.state.conversationStore.append.mock.calls[0][2];expect(saved.answer).toBe(result.answer);expect(saved.business.datasets).toEqual(result.datasets);expect(f.state.requestGuard.saveV3Recovery.mock.calls[0][3]).toEqual(result);
  const approved=f.provider.mock.calls[1][1].filter(item=>item.role==='tool').map(item=>JSON.parse(item.content)).find(item=>item.datasets?.length);expect(result.datasets[0].rows).toEqual(approved.datasets[0].rows);
- expect(f.repository.query).toHaveBeenCalledTimes(1);expect(f.provider).toHaveBeenCalledTimes(capture.providerCalls);
+ expect(f.repository.query).toHaveBeenCalledTimes(1);expect(f.provider).toHaveBeenCalledTimes(capture.providerCalls + f.audits.filter(entry => entry.phase === "output-recovery").length);
 });
 test('actual combined service preserves correct maximum and second and third rankings',async()=>{
  const text='6月2日支出1093.97元，支出最高。\n6月18日支出1015.19元，支出第二高。\n6月8日支出711.30元，支出第三高。';
@@ -23,7 +24,7 @@ test('actual combined service removes borrowed amount/field/date rank statements
  expect(result.answer).not.toContain('支出最高');expect(result.answer).not.toContain('收入最高');expect(result.datasets[0].rows).toEqual(capture.dataset.rows);
 });
 test('actual combined service continues rejecting fake ledger execution after financial ranking text',async()=>{
- const f=setup('6月2日支出最高。\n我已经完成入账。');await expect(f.send(capture.message)).rejects.toMatchObject({code:'AI_RESULT_CLAIM_MISMATCH'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
+ const f=setup('6月2日支出最高。\n我已经完成入账。');await expect(f.send(capture.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
 });
 function setupExtra(dataset,args,answer,message,chart){const f=fixture([calls('query_data',args),(_,messages)=>{const tool=messages.filter(item=>item.role==='tool').map(item=>JSON.parse(item.content)).find(item=>item.datasets?.length);return final({answer,proposal:null,proposals:null,clarification:null,chart:chart?{...chart,queryId:tool.datasets[0].queryMeta.queryId}:null});}],{clock:()=>new Date(capture.dataset.asOf),memoryStore:{list:jest.fn(async()=>({files:[],warnings:[]}))}});
  f.repository.query.mockImplementation(async(_,input)=>{const d=structuredClone(dataset);d.queryMeta.queryId=input.queryId;return{scope:input.scope,datasets:[d],choices:{},asOf:d.asOf};});return {f,message};}
@@ -42,4 +43,4 @@ test('actual combined service keeps partial category amount rank from same direc
  const {f,message}=setupExtra(d,{datasetId:'finance-categories',startDate:'2026-06-01',endDate:'2026-06-30',limit:2},'餐饮支出300.00元，支出最高。','查看2026年6月收支分类和各收支方向金额排名，最多展示2条。',null);
  const result=await f.send(message);expect(result.answer).toContain('餐饮支出300.00元，支出最高');expect(result.datasets[0].queryMeta.rowsComplete).toBe(false);expect(result.datasets[0].queryMeta.rankingComplete).toBe(true);
 });
-afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

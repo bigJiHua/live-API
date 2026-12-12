@@ -5,9 +5,9 @@ jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error
 const crypto = require('crypto');
 const express = require('express');
 const sharp = require('sharp');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const { createAiRouter } = require('../../src/modules/ai/api');
-const { createFinancialWorkflow } = require('../../src/modules/ai/service/financialWorkflow');
+const { createFinancialWorkflow } = require('../../src/modules/ai/service/business/financialWorkflow');
 const { createTestService, testEnv, createMemoryDraftStore, createMemoryRequestGuard,
   createMemoryConversationStore, createMemoryWriteDb, createMemoryCandidateStore,
   createMemoryFinancialRepository } = require('../helpers/aiFixture');
@@ -132,6 +132,23 @@ test('rolled-back local recovery payload cannot turn a failed zero-budget reques
   expect(receipt.result).toBeUndefined(); expect(receipt.recoveredFromLocalTransaction).toBeUndefined();
   const replay = jest.fn(); await expect(guard.run('owner', request, replay)).rejects.toMatchObject({ status: 409 });
   expect(replay).not.toHaveBeenCalled();
+});
+
+test('confirm retry after a failed local draft clears the zero-side-effect receipt and succeeds exactly once', async () => {
+  const f = fixture(), requestId = crypto.randomUUID();
+  // 第一次：特殊账务被资金核验拒绝（没有落草稿）
+  await expect(f.service.createLocalTransactionDraft('owner', { requestId, message: '记账还款39.91元', fields }))
+    .rejects.toMatchObject({ code: 'AI_FINANCIAL_CHECK_BLOCKED' });
+  expect(f.draftStore.save).not.toHaveBeenCalled();
+  // 第二次：同一请求号 + 修正后的字段 → 清掉失败回执并重试成功
+  const retried = await f.service.createLocalTransactionDraft('owner', { requestId, fields });
+  expect(retried.draft).toBeTruthy();
+  expect(f.draftStore.save).toHaveBeenCalledTimes(1);
+  // 第三次：同一请求号重复点确认 → 回执重放，不重复出草稿
+  const replayed = await f.service.createLocalTransactionDraft('owner', { requestId, fields });
+  expect(replayed.draft.id).toBe(retried.draft.id);
+  expect(f.draftStore.save).toHaveBeenCalledTimes(1);
+  expect(f.provider).not.toHaveBeenCalled();
 });
 
 test.each(['discarded', 'committed', 'expired'])('replayed local POST returns the current %s state instead of its original pending receipt', async terminal => {

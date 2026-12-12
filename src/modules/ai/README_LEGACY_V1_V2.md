@@ -87,7 +87,7 @@ v2数据集是`{datasetId,domain,title,columns:[{key,label,type}],rows,summary,p
 
 ## 持久化与限额
 
-既有草稿/消息表升级为 [018_ai_persistence.sql](../../../mysql/migrations/018_ai_persistence.sql)；本轮新增 [019_consolidated_20261111.sql](../../../mysql/migrations/019_consolidated_20261111.sql)并同步完整源。019创建AI分析预览/类型提案/请求运行/用户lane/后台job基础结构与每日会话锚点，连续两次真实执行幂等，26非AI正式表数量/摘要不变。升级规则见 [MySQL说明](../../../mysql/README.md)；原020加密财务候选及本人请求/指纹唯一约束已并入同一019合并脚本，两次专项幂等且正式26表摘要不变。未运行旧账务迁移或清理历史测试流水。
+既有草稿/消息表升级为 [018_consolidated_20261212.sql](../../../mysql/migrations/018_consolidated_20261212.sql)（原 `018_ai_persistence.sql` 与 `019_consolidated_20261111.sql` 均已并入）；019创建AI分析预览/类型提案/请求运行/用户lane/后台job基础结构与每日会话锚点，连续两次真实执行幂等，26非AI正式表数量/摘要不变。升级规则见 [MySQL说明](../../../mysql/README.md)；原020加密财务候选及本人请求/指纹唯一约束已并入同一019合并脚本，两次专项幂等且正式26表摘要不变。未运行旧账务迁移或清理历史测试流水。
 
 - 草稿存于 `bus_ai_draft`，状态为 pending/reviewed/discarded/committed，编辑/核对/取消均检查版本。提案 15 分钟有效，编辑不延长有效期；已入账回执可在提案有效期后读取。
 - 对话与消息存于 `ai_conversation` / `ai_message`。一轮的两条消息、最新草稿关联及更新时间同事务持久化后才返回；模型上下文只取最近 10 条服务端历史。历史列表最多 50 个、详情最多 200 条。现有策略在列表读取时清理 90 天未更新的对话，不清理正式账本。

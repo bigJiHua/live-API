@@ -2,14 +2,14 @@
 // These replays must never access the public DB or a paid provider.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const crypto = require('node:crypto');
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const { fixture, final, calls, id, now } = require('../fixtures/aiV3MemoryFixture');
-const { buildQueryContext, finalizeQueryContext } = require('../../src/modules/ai/service/queryContext');
-const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildPendingTransactionContext } = require('../../src/modules/ai/service/pendingTransactions');
+const { buildQueryContext, finalizeQueryContext } = require('../../src/modules/ai/service/query/queryContext');
+const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildPendingTransactionContext } = require('../../src/modules/ai/service/business/pendingTransactions');
 
 const today = '2026-11-08';
 const oldChartMessage = '2026-09-01 至 2026-11-08，按卡片分别展示月度消费，给我图表';
@@ -245,7 +245,7 @@ test.each(['finance-monthly', 'card-monthlyConsumption'].flatMap(datasetId => ['
   seedTask(f);
   const result = await f.send(message);
   expect(dataQueries(f)).toHaveLength(1); expect(f.memoryStore.write).toHaveBeenCalledTimes(1);
-  expect(f.memoryStore.write.mock.calls[0][1].content).toBe(message);
+  expect(f.memoryStore.write.mock.calls[0][1].content).toBe('请记住：以后只有我要求图表时才简洁回复图表数据');
   expect(f.provider.mock.calls[1][2].length).toBeGreaterThan(0);
   expect(f.provider.mock.calls[1][3]?.json).not.toBe(true);
   expect(result.answer).toMatch(/保存/); expect(result.answer).toMatch(/203\.32|月度数据/);
@@ -277,7 +277,7 @@ test('a model final answer after completed data queries cannot skip the requeste
 test('a pure memory turn rejects a model business read even after its tools were removed from the prompt', async () => {
   const f = replay(() => calls('query_data', { datasetId: 'card-monthlyConsumption' }));
   seedTask(f);
-  await expect(f.send(chartPreference)).rejects.toMatchObject({ code: 'AI_TOOL_DENIED' });
+  await expect(f.send(chartPreference)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   noBusinessTools(f, 0);
   expect(f.repository.query).not.toHaveBeenCalled(); expect(f.memoryStore.write).not.toHaveBeenCalled();
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Real DB forbidden'); }), getConnection: jest.fn(() => { throw Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
 const { fixture, calls, final } = require('../fixtures/aiV3MemoryFixture');
 const capture = require('../fixtures/aiCardBillChartPaidRegression.json');
 function setup({ wrongId = false, inventedAxis = false, noChart = false, message = capture.message } = {}) {
@@ -32,7 +32,7 @@ test('actual service grounds a missing card bill chart from approved five rows o
   expect(result.chart).toMatchObject({ xKey: 'name', yKeys: ['billAmount', 'needRepay'] }); expect(result.datasets[0].rows).toHaveLength(5);
 });
 test.each([{ wrongId: true }, { inventedAxis: true }])('actual service does not rescue unauthorized graph input: %j', async options => {
-  const { f, message } = setup(options); await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_CHART_INVALID' });
+  const { f, message } = setup(options); await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 test('month axis stays a month axis when user explicitly asks for monthly presentation', async () => {
@@ -44,4 +44,4 @@ test.each(['不想看逐卡信用卡账单柱状图。', '不想要看逐卡信�
   expect(result.chart.xKey).toBe('month'); expect(result.datasets[0].rows).toHaveLength(5);
 });
 afterAll(() => { expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled(); });
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled(); });

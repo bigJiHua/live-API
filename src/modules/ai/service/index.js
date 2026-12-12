@@ -1,40 +1,40 @@
-const { getConfig, capabilities, turnTimeoutMs } = require('./config');
-const { createRolloutPolicy } = require('./rolloutPolicy');
-const { ocrRequestSchema, validate, todayShanghai, draftEditSchema, draftActionSchema, commitSchema,financialRequestSchema,localDraftRequestSchema } = require('./validation');
-const { executeTool } = require('./tools');
-const { createReadRepository } = require('./readRepository');
-const { createMockRepository } = require('./mock');
-const { checkDeepseekConnection, fetchDeepseekBalance, fetchProviderModelList } = require('./deepseek');
-const { createModelListCache } = require('./modelListCache');
-const { thinkingPreferences } = require('./providerCapabilities');
-const { createDraftStore } = require('./drafts');
-const { AiError } = require('./errors');
-const { prepareOcrImage, recognizePaymentImage, validateOcrResult, ocrModel } = require('./ocr');
-const { isSupportedDraftCategory } = require('./draftPolicy');
-const { cardNameSql, cardBankJoin } = require('./cardNames');
+const { getConfig, capabilities, turnTimeoutMs } = require('./core/config');
+const { createRolloutPolicy } = require('./core/rolloutPolicy');
+const { ocrRequestSchema, validate, todayShanghai, draftEditSchema, draftActionSchema, commitSchema,financialRequestSchema,localDraftRequestSchema } = require('./business/validation');
+const { executeTool } = require('./query/tools');
+const { createReadRepository } = require('./query/readRepository');
+const { createMockRepository } = require('./core/mock');
+const { checkDeepseekConnection, fetchDeepseekBalance, fetchProviderModelList } = require('./core/deepseek');
+const { createModelListCache } = require('./core/modelListCache');
+const { thinkingPreferences } = require('./core/providerCapabilities');
+const { createDraftStore } = require('./business/drafts');
+const { AiError } = require('./core/errors');
+const { prepareOcrImage, recognizePaymentImage, validateOcrResult, ocrModel } = require('./business/ocr');
+const { isSupportedDraftCategory } = require('./business/draftPolicy');
+const { cardNameSql, cardBankJoin } = require('./business/cardNames');
 const COMMIT_CARD_NAME = cardNameSql();
 const COMMIT_CARD_BANK_JOIN = cardBankJoin();
-const { createConversationStore } = require('./conversations');
-const { createSettingsStore, DEEPSEEK_BASE_URL, normalizeApiUrl } = require('./settings');
+const { createConversationStore } = require('./conversation/conversations');
+const { createSettingsStore, DEEPSEEK_BASE_URL, normalizeApiUrl } = require('./core/settings');
 const db = require('../../../common/config/db');
 const crypto = require('crypto');
 const { AsyncLocalStorage } = require('async_hooks');
-const { createRequestGuard } = require('./requestGuard');
-const { createInterruptedTurnRecovery } = require('./interruptedTurnRecovery');
-const { businessPolicy } = require('./businessPolicy');
-const { createFinancialReadRepository } = require('./financialRead');
-const { createFinancialWorkflow } = require('./financialWorkflow');
-const { createTransactionCandidateStore } = require('./transactionCandidates');
-const { createPendingTransactionRecovery } = require('./pendingTransactionRecovery');
-const { clearPendingTransactionContext } = require('./pendingTransactions');
-const { createDataGrantStore } = require('./dataGrant');
-const { createCallLogStore } = require('./callLog');
-const { createPreferenceStore } = require('./preferences');
-const { createAiConfigStore } = require('./aiConfigStore');
-const { createUserBudgetStore, budgetValues, budgetEnv, BUDGET_FIELDS } = require('./userBudgetSettings');
-const { reportGuardDiagnostic, reportAiError } = require('./diagnostics');
-const { normalizeTransactionAmount,extractMoneyTokens,containsSpecialFinancialIntent,parseTransactionDate } = require('./transactionInput');
-const { digestInput } = require('./requestGuard');
+const { createRequestGuard } = require('./core/requestGuard');
+const { createInterruptedTurnRecovery } = require('./conversation/interruptedTurnRecovery');
+const { businessPolicy } = require('./business/businessPolicy');
+const { createFinancialReadRepository } = require('./query/financialRead');
+const { createFinancialWorkflow } = require('./business/financialWorkflow');
+const { createTransactionCandidateStore } = require('./business/transactionCandidates');
+const { createPendingTransactionRecovery } = require('./business/pendingTransactionRecovery');
+const { clearPendingTransactionContext } = require('./business/pendingTransactions');
+const { createDataGrantStore } = require('./business/dataGrant');
+const { createCallLogStore } = require('./core/callLog');
+const { createPreferenceStore } = require('./memory/preferences');
+const { createAiConfigStore } = require('./core/aiConfigStore');
+const { createUserBudgetStore, budgetValues, budgetEnv, BUDGET_FIELDS } = require('./core/userBudgetSettings');
+const { reportGuardDiagnostic, reportAiError } = require('./core/diagnostics');
+const { normalizeTransactionAmount,extractMoneyTokens,containsSpecialFinancialIntent,parseTransactionDate } = require('./business/transactionInput');
+const { digestInput } = require('./core/requestGuard');
 
 // 正常连续操作使用宽松窗口；同用户默认串行，短时竞争等待空位。
 function requestLimits(env = {}) {
@@ -107,7 +107,10 @@ function createAiService({ env = process.env, repository, draftStore = createDra
   }
   // 2026-11-08：接入商管理已转正（Key/模型加密落库）。旧 AI_ALLOW_SESSION_SETTINGS 只在
   // 显式设为 'false' 时作为运维熔断；AI_MODE=disabled 仍是站点总开关，用户不能靠新增接入商绕过。
-  const aiEnabled = () => env.AI_MODE !== 'disabled';
+  // 2026-11-21：新增动态层——ai_config.mode='disabled'（系统设置站点总开关，免重启）。
+  // env 总闸仍在旗标之前：旗标只能关，不能复活 env disabled 的部署。aiConfigStore 未就绪时
+  // get() 返回空映射=跟随 env（启动降级语义不变）。
+  const aiEnabled = () => env.AI_MODE !== 'disabled' && aiConfigStore.get?.().AI_MODE !== 'disabled';
   const settingsEnabled = () => aiEnabled() && env.AI_ALLOW_SESSION_SETTINGS !== 'false';
   // 追加164 思考开关生效链：会话偏好（显式 true/false）> env.AI_THINKING > disabled。
   // 通过改写 effectiveEnv 的 AI_THINKING 槽位实现——所有 getConfig 调用点自动生效。
@@ -126,10 +129,16 @@ function createAiService({ env = process.env, repository, draftStore = createDra
     if (pref?.webSearch === true) base.AI_WEB_SEARCH_ENABLED = 'true';
     const budgetOverrides = aiConfigStore.get?.() || {};
     if (Object.keys(budgetOverrides).length) Object.assign(base, budgetOverrides);
+    // 2026-11-17：上下文摘要开关的生效顺序 —— 本人显式设置 > 站点默认（ai_config）> env 缺省。
+    // 必须放在站点默认注入之后：否则 ai_config 的站点值会盖掉本人的选择。
+    if (pref?.contextSummary !== undefined) base.AI_CONTEXT_SUMMARY_MODEL_ENABLED = pref.contextSummary ? '1' : '0';
     Object.assign(base, budgetEnv(userBudgetStore.get(userId)));
     if (active) Object.assign(base, { AI_MODE: 'deepseek', AI_BASE_URL: active.apiUrl,
       AI_API_KEY: active.apiKey, AI_MODEL: active.model,
       DEEPSEEK_API_KEY: active.apiKey, DEEPSEEK_MODEL: active.model });
+    // 2026-11-21：站点总闸最后落笔（kill switch）——盖过接入商激活链注入的 AI_MODE:'deepseek'。
+    // 关闭后新轮次在 runtime() 即拒；在途轮次持启动时快照自然跑完（drain）。
+    if (budgetOverrides.AI_MODE === 'disabled') base.AI_MODE = 'disabled';
     return base;
   }
   function effectiveEnv(userId) {
@@ -204,7 +213,16 @@ function createAiService({ env = process.env, repository, draftStore = createDra
     if (!draft) return draft;
     const config = getConfig(effectiveEnv(userId));
     const repo = getRepository(config);
-    const choices = await repo.choices(userId);
+    // 2026-11-25 第三轮审计 P2：读历史草稿**不该受候选窗口限制**——账户/分类多的用户
+    // 原先会因 repo.choices 抛 AI_SCOPE_TOO_LARGE 而打不开自己的草稿。
+    // 降级：只在"候选过多"时改为按 id 精确取该草稿引用的那几条；其它错误照旧抛出。
+    let choices;
+    try { choices = await repo.choices(userId); }
+    catch (error) {
+      if (error?.code !== 'AI_SCOPE_TOO_LARGE') throw error;
+      choices = await repo.choicesByIds(userId,
+        { categoryIds: [draft.categoryId], accountIds: [draft.accountId] });
+    }
     const category = choices.categories.find(item => item.id === draft.categoryId);
     const account = choices.accounts.find(item => item.id === draft.accountId);
     const enriched = { ...draft, choices,
@@ -248,6 +266,27 @@ function createAiService({ env = process.env, repository, draftStore = createDra
       return { config, turnTimeoutMs: turnTimeoutMs(selected), connectionId: settingsProfile(userId).connectionId,
         assertGenerationAllowed: () => rollout.assertAllowed(userId),
         conversationStore, requestGuard, conversationSyncStore, businessPolicy: businessPolicy(selected) };
+    },
+    // 2026-11-23：V4 confirm 的授权口径必须**服务器权威**——客户端（尤其 APP 的旧安装包）
+    // 不会都带 mode。这里回答"这个会话有没有会话级授权、是什么 access"，由路由决定按
+    // 会话级（写入级要求 operate）还是站点级（白名单含 finance）口径校验。
+    async peekSessionGrant(userId, conversationId) {
+      if (!conversationId) return null;
+      try { return await dataGrantStore.get(userId, conversationId); } catch (_) { return null; }
+    },
+    // 2026-11-22：给 V4 confirm 端点用的授权前置（与 V3 原链同一把尺子）。
+    // domains 模式 = 站点级白名单必须含该域；带 conversationId = 会话级授权（access 决定读写级别）。
+    // 2026-11-23：调用方需先 warmupSettings（连接设置是惰性暖机的，未暖机时读配置会抛
+    // AI_SETTINGS_LOADING）；host 用共享 providerHost 口径，baseUrl 不合法时也不抛。
+    async requireFinanceGrant(userId, control = {}) {
+      const config = getConfig(effectiveEnv(userId));
+      const currentHost = providerHost(config);
+      const domains = control.domains || ['finance'];
+      return dataGrantStore.requireCoverage(userId, domains, currentHost, {
+        ...(control.conversationId ? { conversationId: control.conversationId } : {}),
+        ...(control.access ? { access: control.access } : {}),
+        ...(control.reason ? { reason: control.reason } : {}),
+      });
     },
     async getRequestReceipt(userId,id) {
       const receipt=await requestGuard.get(userId,id);
@@ -313,10 +352,24 @@ function createAiService({ env = process.env, repository, draftStore = createDra
       return {contractVersion:2,...result,inputCandidate:{...candidate,choices:result.choices}};
     },
     cancelTransactionCandidate: (userId,id)=>candidateStore.discard(userId,id),
-    async createLocalTransactionDraft(userId,input) {
+    async readLocalTransactionDraftReplay(userId, input) {
+      requireFinancialAccess(userId);
+      const request = validate(localDraftRequestSchema, input);
+      const receipt = await requestGuard.replayLocalDraft(userId, request);
+      if (!receipt) return null;
+      const draft = await enrichDraft(userId, await draftStore.get(userId, receipt.draft.id));
+      if (!draft?.conversationId || draft.conversationId !== receipt.conversationId ||
+          (request.conversationId && request.conversationId !== draft.conversationId))
+        throw new AiError('草稿回执不属于原聊天，请核对原记录', 409, 'AI_CANDIDATE_CONVERSATION_MISMATCH');
+      return { ...receipt, draft, financialCheck: draft.financialCheck };
+    },
+    loadCaptureCard: (userId, conversationId, captureId) => conversationStore.loadCaptureCard?.(userId, conversationId, captureId),
+    // FP-7 过期草稿重新发起：只读列出本会话过期未入账的草稿。
+    listExpiredDrafts: (userId, conversationId) => draftStore.listExpired(userId, conversationId),
+    async createLocalTransactionDraft(userId,input,{ atomicHistory = false, captureConfirmation } = {}) {
       requireFinancialAccess(userId);
       const request=validate(localDraftRequestSchema,input);
-      const receipt=await requestGuard.run(userId,{requestId:request.requestId,lane:'local-draft',input:request,maxProviderCalls:0,timeoutMs:30000},async budget=>{
+      const work=async budget=>{
         const result=await inspectFinancial(userId,request);
         const source=result.inputCandidate;
         if(source&&!source.conversationId)throw new AiError('候选缺少原对话，请重新核查完整交易',409,'AI_CANDIDATE_CONVERSATION_MISMATCH');
@@ -338,7 +391,7 @@ function createAiService({ env = process.env, repository, draftStore = createDra
         let conn,draft,pendingAppendDone=false;
         try {
           conn=await writeDb.getConnection();await conn.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');await conn.beginTransaction();
-          if(source?.pendingTaskId) {
+          if(source?.pendingTaskId || atomicHistory) {
             const [owners]=await conn.execute('SELECT id FROM ai_conversation WHERE id=? AND user_id=? FOR UPDATE',[conversation.id,userId]);
             if(!owners.length) throw new AiError('原聊天已删除',404,'AI_CONVERSATION_NOT_FOUND');
           }
@@ -373,12 +426,29 @@ function createAiService({ env = process.env, repository, draftStore = createDra
               pendingAppendDone=true;
             }
           }
+          if (atomicHistory && !pendingAppendDone) {
+            await conversationStore.append(userId, conversation.id, { message: request.message || '', answer: '', draft, requestId: request.requestId,
+              ...(captureConfirmation ? { business: { captureConfirmation } } : {}) }, conn);
+            pendingAppendDone = true;
+          }
           budget.check();requireFinancialAccess(userId);await conn.commit();
         } catch(error) {if(conn) await conn.rollback().catch(()=>{});throw error;} finally {if(conn)conn.release();}
         budget.check();draft=await enrichDraft(userId,draft);
         if(!pendingAppendDone) await conversationStore.append(userId,conversation.id,{message:request.message||'',answer:'',draft});
         return localReceipt(request,draft,conversation.id,draft.financialCheck);
-      });
+      };
+      // 2026-11-23 审计：本地草稿失败且没有落任何草稿时，requestGuard 仍保留 409 tombstone
+      // （防止把失败请求当成功重放）；但用户修好授权/卡片配置/字段后再点同一张卡，应当允许
+      // 重试一次。这里只清「零副作用」的失败回执，已落草稿的失败仍按回执恢复，绝不重复出草稿。
+      let receipt;
+      try {
+        receipt=await requestGuard.run(userId,{requestId:request.requestId,lane:'local-draft',input:request,maxProviderCalls:0,timeoutMs:30000},work);
+      } catch (error) {
+        const cleared=error?.code==='AI_LOCAL_DRAFT_RETRYABLE'&&typeof requestGuard.clearLocalDraftFailure==='function'
+          ? await requestGuard.clearLocalDraftFailure(userId,request.requestId).catch(()=>false) : false;
+        if(!cleared) throw error;
+        receipt=await requestGuard.run(userId,{requestId:request.requestId,lane:'local-draft',input:request,maxProviderCalls:0,timeoutMs:30000},work);
+      }
       // A replayed POST must display the current terminal/version state too.
       const latest=await enrichDraft(userId,await draftStore.get(userId,receipt.draft.id));
       if(request.sourceCandidateId) {
@@ -455,12 +525,15 @@ function createAiService({ env = process.env, repository, draftStore = createDra
       const policy = businessPolicy(selected);
       const dailyProviderCalls = config?.dailyProviderLimit ?? budgetValues(selected).dailyProviderCalls;
       const missingProvider = !config && selected.AI_MODE !== 'disabled';
+      const siteMode = aiConfigStore.get?.().AI_MODE || null;
       return { ...value, message: missingProvider ? '请先在 AI 连接设置中添加接入商并填写 API Key' : value.message,
+        siteMode,
         ...thinking,
         contractVersion: 3, agentVersion: 3,
         businessVersion: value.enabled && value.mode === 'deepseek' && policy.enabled ? 3 : null,
         businessPolicy: { ...policy, modelExecutionEnabled: false },
-        requestPolicy: { automaticRetry: false, businessMaxProviderCalls: 5, maxToolCalls: 8,
+        requestPolicy: { automaticRetry: false, businessMaxProviderCalls: config?.maxProviderCalls ?? budgetValues(selected).maxProviderCalls,
+          maxToolCalls: config?.maxToolCalls ?? budgetValues(selected).maxToolCalls,
           turnTimeoutMs: turnTimeoutMs(selected), queueWaitMs: requestLimits(env).queueWaitMs, dailyProviderCalls, legacyChatEnabled: false },
         financialPreflightEnabled:value.enabled&&policy.enabled&&policy.domains.includes('finance')&&policy.actions.includes('transaction.create')&&selected.AI_FINANCIAL_ENABLED!=='false',localDraftMaxProviderCalls:0,
         settingsEnabled: settingsEnabled(), sessionConfigured: settingsProfile(userId).configured,
@@ -491,19 +564,57 @@ function createAiService({ env = process.env, repository, draftStore = createDra
       let config = null;
       try { config = getConfig(effectiveEnv(userId)); } catch (_) { config = null; }
       const flags = preferenceStore.getFlags(userId);
+      // 2026-11-17：上下文摘要开关。effective = 本人显式设置 ?? 站点默认 ?? env 缺省（缺省即开）。
+      // 2026-11-19：siteDefault 必须取**不含本人覆盖**的站点 env——此前误用 effectiveEnv
+      // （含本人覆盖），本人显式关闭时会把「站点默认」误显示为关闭。站点 env 口径与
+      // providerEnv 的注入顺序一致：env 缺省 < ai_config 站点默认。
+      let siteDefault = false;
+      try { siteDefault = getConfig({ ...env, ...(aiConfigStore.get?.() || {}) }).contextSummaryModelEnabled === true; }
+      catch (_) { siteDefault = config?.contextSummaryModelEnabled === true; }
+      const userSet = flags?.contextSummary !== undefined;
+      const effective = userSet ? flags.contextSummary === true : siteDefault;
       return { contractVersion: 1, ...thinkingPreferences(config), webSearch: flags?.webSearch === true,
         webSearchAvailable: config?.searchEnabled === true || config?.searchCapabilityReady === true,
-        envDefault: env.AI_THINKING === 'enabled' };
+        envDefault: env.AI_THINKING === 'enabled',
+        contextSummaryModelEnabled: effective, contextSummarySiteDefault: siteDefault, contextSummaryUserSet: userSet };
     },
     async setPreference(userId, input) {
       if (!userId || typeof userId !== 'string') throw new AiError('登录身份无效', 401);
       const hasThinking = typeof input?.thinking === 'boolean';
       const hasWebSearch = typeof input?.webSearch === 'boolean';
-      if (!hasThinking && !hasWebSearch) throw new AiError('参数不符合允许的字段或格式', 400, 'AI_REQUEST_INVALID');
-      await preferenceStore.set(userId, hasThinking ? input.thinking : undefined, hasWebSearch ? input.webSearch : undefined);
+      // 2026-11-17：上下文摘要开关（本人覆盖）。
+      const hasContextSummary = typeof input?.contextSummaryModelEnabled === 'boolean';
+      if (!hasThinking && !hasWebSearch && !hasContextSummary) throw new AiError('参数不符合允许的字段或格式', 400, 'AI_REQUEST_INVALID');
+      await preferenceStore.set(userId, hasThinking ? input.thinking : undefined, hasWebSearch ? input.webSearch : undefined,
+        hasContextSummary ? input.contextSummaryModelEnabled : undefined);
       return service.getPreferences(userId);
     },
+    // 2026-11-19（负责人拍板）：站点默认层开放直写——单用户部署、无管理员体系，
+    // 不做权限区分。只改 ai_config 的上下文摘要槽位，其余站点配置仍只由运维改库。
+    async setSiteContextSummary(userId, enabled) {
+      if (!userId || typeof userId !== 'string') throw new AiError('登录身份无效', 401);
+      if (typeof enabled !== 'boolean') throw new AiError('站点默认必须是开或关', 400, 'AI_REQUEST_INVALID');
+      await warmupSettings();
+      await aiConfigStore.setContextSummaryModelEnabled(enabled);
+      return service.getPreferences(userId);
+    },
+    // 2026-11-21：AI 站点总开关（kill switch）。enabled=true 写 NULL（跟随 env）；false 写 'disabled'。
+    // 旗标只能关不能复活：env.AI_MODE=disabled 时拒绝开启（403，AI_SITE_MODE_LOCKED）。
+    async setSiteMode(userId, enabled) {
+      if (!userId || typeof userId !== 'string') throw new AiError('登录身份无效', 401);
+      if (typeof enabled !== 'boolean') throw new AiError('站点开关必须是开或关', 400, 'AI_REQUEST_INVALID');
+      if (enabled && env.AI_MODE === 'disabled') {
+        throw new AiError('站点在环境配置中未启用 AI，系统设置开关不能越过环境总闸', 403, 'AI_SITE_MODE_LOCKED');
+      }
+      await warmupSettings();
+      await aiConfigStore.setSiteMode(enabled);
+      return { contractVersion: 1, siteMode: aiConfigStore.get().AI_MODE || null,
+        enabled: aiEnabled(), message: aiEnabled() ? null : 'AI 功能已全站关闭：入口隐藏、新对话拒绝；进行中的回复会自然完成，数据与历史保留。' };
+    },
     warmupSettings,
+    // 2026-11-21：站点总开关的动态旗标（ai_config.mode==='disabled'）。
+    // 只反映动态层：env.AI_MODE=disabled 的部署永远不走这里（行为不变）。
+    siteDisabled: () => aiConfigStore.get?.().AI_MODE === 'disabled',
     async configure(userId, input) {
       requireSettings(userId);
       await warmupSettings();
@@ -702,7 +813,12 @@ function createAiService({ env = process.env, repository, draftStore = createDra
     
     getDraftState: async (userId, id) => {
       const draft = await draftStore.get(userId, id);
-      return { conversationId: draft.conversationId, status: draft.status, originalText: draft.originalText };
+      // 2026-11-15（域3 复现）：重复草稿判定要落到「同一笔交易」上，
+      // 只给原话无法区分同一句话里的多笔，追加金额/日期/方向用于区分交易身份。
+      return { conversationId: draft.conversationId, status: draft.status, originalText: draft.originalText,
+        identity: { amount: draft.amount == null ? null : String(draft.amount),
+          direction: draft.direction == null ? null : Number(draft.direction),
+          transDate: draft.transDate == null ? null : String(draft.transDate).slice(0, 10) } };
     },
     getDraft: async (userId, id) => enrichDraft(userId, await draftStore.get(userId, id)),
     async editDraft(userId, id, input) {
@@ -884,6 +1000,7 @@ function createAiService({ env = process.env, repository, draftStore = createDra
       return list;
     },
     getConversationMessages: (userId, id) => conversationStore.messages(userId, id),
+    getConversationArtifactProjection: (userId, id) => conversationStore.loadCurrentArtifactProjection(userId, id),
     getConversationMessagesSince: (userId, id, since) => conversationStore.messagesSince(userId, id, since),
     getConversationSync: (userId, id, since) => {
       if (!conversationSyncStore) throw new AiError('会话同步服务暂不可用', 503, 'AI_SYNC_UNAVAILABLE');

@@ -7,7 +7,7 @@ jest.mock('axios', () => ({ get: jest.fn() }));
 
 const axios = require('axios');
 const { createAiService } = require('../../src/modules/ai/service');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 
 // real-provider 模式下 getConfig 强制校验只读 DB 配置（getBalance 不连库，假凭据仅过校验）
 const ENV = { AI_MODE: 'deepseek', AI_DB_HOST: 'not-connected', AI_DB_NAME: 'unit',

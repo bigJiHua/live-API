@@ -1,7 +1,7 @@
 // Archived snapshot-service contract fixture. This is never used by the app;
 // production retirement and V3 routing are tested in aiV3Contract.test.js.
 const express = require('express');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 function createLegacyBusinessFixtureRouter({ guard, service, business }) {
   const router = express.Router();
   router.use(guard);

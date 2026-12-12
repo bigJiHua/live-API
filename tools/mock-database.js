@@ -191,7 +191,7 @@ async function main() {
     require('dotenv').config({ path: path.join(API_ROOT, '.env') });
     require('dotenv').config({ path: path.join(directory, '.env.mock'), override: true });
     assertTarget(process.env.DB_NAME, 'live'); process.chdir(API_ROOT);
-    const memoryModule = require('../src/modules/ai/service/memoryStore');
+    const memoryModule = require('../src/modules/ai/service/memory/memoryStore');
     const createMemoryStore = memoryModule.createMemoryStore;
     memoryModule.createMemoryStore = (config = {}) => createMemoryStore({ ...config, root: path.join(directory, 'runtime-ai/memory') });
     require('../app'); return;

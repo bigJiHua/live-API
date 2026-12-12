@@ -1,8 +1,8 @@
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createMemoryStore, validateMemoryText, LIMITS } = require('../../src/modules/ai/service/memoryStore');
+const { createMemoryStore, validateMemoryText, LIMITS } = require('../../src/modules/ai/service/memory/memoryStore');
 
 const now = () => new Date('2026-11-08T14:00:00.000Z');
 const ownerName = userId => crypto.createHash('sha256').update(userId).digest('hex');
@@ -10,9 +10,9 @@ const input = (extra = {}) => ({ path: '偏好-preferences.md', operation: 'crea
   type: 'preference', content: '收支比较用柱状图。Use a bar chart for income and expenses.\n银行：农业银行；安全尾号 7476。\n',
   sourceText: '以后收支比较用柱状图 / Use a bar chart.', ...extra });
 let directory, store;
-beforeEach(async () => { directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-memory-test-')); store = createMemoryStore({ root: directory, now }); });
+beforeEach(async () => { directory = await fs.mkdtemp(path.join(tempRoot, 'ai-memory-test-')); store = createMemoryStore({ root: directory, now }); });
 afterEach(async () => {
-  if (path.dirname(path.resolve(directory)) !== path.resolve(os.tmpdir()) || !path.basename(directory).startsWith('ai-memory-test-')) throw new Error('Unsafe cleanup path');
+  if (path.dirname(path.resolve(directory)) !== path.resolve(tempRoot) || !path.basename(directory).startsWith('ai-memory-test-')) throw new Error('Unsafe cleanup path');
   await fs.rm(directory, { recursive: true, force: true });
 });
 
@@ -185,7 +185,7 @@ test.each(['literal', 'regex'])('%s ME03 search reports the actual 307-character
 });
 
 test('a root junction and user-directory junction are rejected without following external directories', async () => {
-  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-memory-test-'));
+  const outside = await fs.mkdtemp(path.join(tempRoot, 'ai-memory-test-'));
   try {
     const link = path.join(directory, 'linked-root');
     await fs.symlink(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
@@ -195,7 +195,7 @@ test('a root junction and user-directory junction are rejected without following
     await expect(store.write('owner', input())).rejects.toMatchObject({ code: 'AI_MEMORY_PATH_INVALID' });
     expect(await fs.readdir(outside)).toEqual([]);
   } finally {
-    if (path.dirname(path.resolve(outside)) !== path.resolve(os.tmpdir()) || !path.basename(outside).startsWith('ai-memory-test-')) throw new Error('Unsafe cleanup path');
+    if (path.dirname(path.resolve(outside)) !== path.resolve(tempRoot) || !path.basename(outside).startsWith('ai-memory-test-')) throw new Error('Unsafe cleanup path');
     await fs.rm(outside, { recursive: true, force: true });
   }
 });

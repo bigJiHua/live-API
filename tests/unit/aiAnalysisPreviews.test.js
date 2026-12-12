@@ -1,4 +1,4 @@
-const { createPreviewStore, TTL, MAX_BYTES } = require('../../src/modules/ai/service/analysisPreviews');
+const { createPreviewStore, TTL, MAX_BYTES } = require('../../src/modules/ai/service/query/analysisPreviews');
 const { encryptField, decryptField } = require('../../src/common/utils/fieldCrypto');
 const scope = { domains: ['finance'], startDate: '2026-11-01', endDate: '2026-11-06' };
 const owner = 'private-owner-uuid';

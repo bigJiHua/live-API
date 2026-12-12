@@ -1,9 +1,10 @@
 jest.mock('../../src/common/config/db', () => ({execute: jest.fn(() => {throw Error('Public DB forbidden');}), getConnection: jest.fn(() => {throw Error('Public DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
-const {fixture, final, calls} = require('../fixtures/aiV3MemoryFixture');
-const assetPieHelper = require('../../src/modules/ai/service/queryAssetCompositionChartIntent');
-const {validateTool} = require('../../src/modules/ai/service/v3Tools');
-const {extractExplicitQueryConstraints} = require('../../src/modules/ai/service/explicitQueryConstraints');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture, final, calls} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const assetPieHelper = require('../../src/modules/ai/service/prose/queryAssetCompositionChartIntent');
+const {validateTool} = require('../../src/modules/ai/service/orchestration/v3Tools');
+const {extractExplicitQueryConstraints} = require('../../src/modules/ai/service/prose/explicitQueryConstraints');
 const captured = require('../fixtures/aiV3AssetCompositionPieCaptured.json'), clone = x => JSON.parse(JSON.stringify(x));
 const outcomes = [];
 let consoleErrors, consoleLogs;
@@ -59,7 +60,7 @@ test('exact paid C18 provider/TASK_INPUT/recovery sequence completes the request
   expect(result.datasets[0].summary).toEqual({});
   const {queryId, ...meta} = result.datasets[0].queryMeta, {queryId: oldId, ...oldMeta} = captured.result.datasets[0].queryMeta;
   expect(meta).toEqual(oldMeta); expect(result.datasets[0].queryMeta).toMatchObject({matchedRowCount: 3, returnedRowCount: 3, sourceRecordCount: 61, rowsComplete: true});
-  expect(f.provider).toHaveBeenCalledTimes(4); expect(f.repository.query).toHaveBeenCalledTimes(1);
+  expect(f.provider).toHaveBeenCalledTimes(4 + f.audits.filter(entry => entry.phase === "output-recovery").length); expect(f.repository.query).toHaveBeenCalledTimes(1);
   expect(f.audits.filter(log => log.phase === 'tool-recovery')).toHaveLength(1);
   expect(f.audits.find(log => log.phase === 'tool-recovery').errorCode).toBe('AI_INVALID_INPUT');
   const task = JSON.parse(f.provider.mock.calls[0][1].find(message => message.content?.startsWith('TASK_INPUT:')).content.slice('TASK_INPUT:'.length));
@@ -156,11 +157,11 @@ test.each([
   ['unpublished model axis', queryId => ({datasetId: 'asset-composition', queryId, type: 'pie', xKey: 'nameMonth', yKeys: ['positiveAssets'], title: '错轴'})],
   ['wrong model dataset', queryId => ({datasetId: 'card-bills', queryId, type: 'pie', xKey: 'type', yKeys: ['positiveAssets'], title: '错数据集'})],
 ])('completion does not rescue a rejected existing model chart: %s', async (_, finalChart) => {
-  const f = setup({finalChart}); await expect(f.run()).rejects.toMatchObject({code: 'AI_CHART_INVALID'});
+  const f = setup({finalChart}); await expect(f.run()).rejects.toMatchObject({code: 'AI_VALIDATION_EXHAUSTED'});
 });
 test('successful pie clears only the exact stale retry sentence', () => {
   const keep = '如需我再试一次生成饼图，先核对备注。备注中写着「如需我再试一次生成饼图请告知」。';
   expect(assetPieHelper.clearCompletedAssetPieRetry(keep)).toBe(keep);
   expect(assetPieHelper.clearCompletedAssetPieRetry('保留4985.09元。\n如需我再试一次生成饼图请告知。')).toBe('保留4985.09元。\n');
 });
-afterEach(() => {expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterEach(() => {expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

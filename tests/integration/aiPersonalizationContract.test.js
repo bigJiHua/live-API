@@ -1,11 +1,11 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live database forbidden'); }) }));
 const express = require('express');
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
 const { createAiRouter } = require('../../src/modules/ai/api');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
-const { createPersonalizationStore } = require('../../src/modules/ai/service/personalizationStore');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
+const { createPersonalizationStore } = require('../../src/modules/ai/service/memory/personalizationStore');
 let directory, server, base;
 const profileGeneration = { generate: jest.fn() };
 async function request(url, method = 'GET', data, owner = 'personalization-owner') {
@@ -14,7 +14,7 @@ async function request(url, method = 'GET', data, owner = 'personalization-owner
   return { status: response.status, ...(await response.json()) };
 }
 beforeAll(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'personalization-http-'));
+  directory = await fs.mkdtemp(path.join(tempRoot, 'personalization-http-'));
   const app = express(); app.use(express.json());
   app.use('/ai', createAiRouter({ service: {}, agent: {}, business: {},
     memoryStore: createMemoryStore({ root: path.join(directory, 'memory') }),
@@ -23,7 +23,12 @@ beforeAll(async () => {
   server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   base = `http://127.0.0.1:${server.address().port}/ai`;
 });
-afterAll(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(directory, { recursive: true, force: true }); });
+afterAll(async () => {
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  if (path.dirname(path.resolve(directory)) !== path.resolve(tempRoot) || !path.basename(directory).startsWith('personalization-http-')) throw new Error('Unsafe cleanup');
+  await fs.rm(directory, { recursive: true, force: true });
+});
 test('editable memories share one owner-bound store, reject stale edits, and restore deleted versions', async () => {
   const initial = (await request('/personalization')).data;
   expect(initial.settings).toEqual({ useMemory: true, useProfile: true, autoProfile: true });

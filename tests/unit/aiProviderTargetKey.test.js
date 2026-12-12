@@ -8,7 +8,7 @@ jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 
 const axios = require('axios');
 const { createTestService, testEnv } = require('../helpers/aiFixture');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 
 const GLOBAL_URL = 'https://global-provider.test/v1';
 const PROFILE_URL = 'https://profile-provider.test/compatible';

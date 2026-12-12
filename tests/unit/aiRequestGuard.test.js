@@ -1,7 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }), getConnection: jest.fn() }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('MySQL forbidden'); }) }));
-const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/requestGuard');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/core/requestGuard');
+const { encryptField } = require('../../src/common/utils/fieldCrypto');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const NOW = Date.parse('2026-11-06T04:00:00Z');
 const request = (id, extra = {}) => ({ requestId: id,lane: 'business-chat',input: { previewId: 'preview-a',consent: true },...extra });
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise,resolve }; }
@@ -16,13 +17,19 @@ function fixture() {
     if (sql.startsWith('SELECT active_request_id')) return [lanes[p[0]] ? [structuredClone(lanes[p[0]])] : []];
     if (sql.startsWith('SELECT user_id FROM ai_request_lane')) return [lanes[p[0]] ? [{ user_id: p[0] }] : []];
     if (sql.startsWith('SELECT COALESCE(SUM(provider_calls)')) {
-      const calls = Object.values(runs).filter(row => row.user_id === p[0] && row.lane === 'v3-chat' &&
+      const calls = Object.values(runs).filter(row => row.user_id === p[0] && ['v3-chat','v3-summary'].includes(row.lane) &&
         row.created_at >= p[1] && row.created_at < p[2]).reduce((sum,row) => sum + row.provider_calls,0);
       return [[{ calls }]];
     }
     if (sql.startsWith('SELECT COUNT(*) AS total FROM ai_request_run')) {
       const total = Object.values(runs).filter(row => row.user_id === p[0] && row.status === 'running' && row.deadline_at > p[1] && row.lane !== 'local-draft').length;
       return [[{ total }]];
+    }
+    if (sql.startsWith('DELETE FROM ai_request_run')) {
+      const row = runs[key(p[0],p[1])];
+      if (!row || row.status !== 'failed') return [{ affectedRows: 0 }];
+      delete runs[key(p[0],p[1])];
+      return [{ affectedRows: 1 }];
     }
     if (sql.includes(' FROM ai_request_run WHERE')) return [runs[key(p[0],p[1])] ? [structuredClone(runs[key(p[0],p[1])])] : []];
     if (sql.startsWith('INSERT INTO ai_request_run')) {
@@ -58,7 +65,8 @@ function fixture() {
       const business = sql.includes("lane='business-chat'");
       const ocr = sql.includes("lane='ocr'");
       const v3 = sql.includes("lane='v3-chat'");
-      const allowance = v3 ? 5 : business || ocr ? 1 : 0, providerCalls = ocr || v3 ? p[3] : allowance, deadline = ocr || v3 ? p[4] : p[3];
+      const allowance = v3 ? p[3] : business || ocr ? 1 : 0;
+      const providerCalls = v3 ? p[4] : ocr ? p[3] : allowance, deadline = v3 ? p[5] : ocr ? p[4] : p[3];
       if(!row||row.lane!==(v3?'v3-chat':ocr?'ocr':business?'business-chat':'local-draft')||row.status!=='running'||
         row.max_provider_calls!==allowance||row.provider_calls!==providerCalls||row.deadline_at<=deadline)return [{affectedRows:0}];
       row.result_payload=p[0];return [{affectedRows:1}];
@@ -79,6 +87,12 @@ function fixture() {
       if (!row || row.status !== 'running' || (leaseReap && row.deadline_at > p[2])) return [{ affectedRows: 0 }];
       row.status = 'failed'; row.error_code = leaseReap || shutdownMark ? 'AI_TURN_INTERRUPTED' : p[0];
       if (!leaseReap && !shutdownMark && p[1] != null && row.result_payload == null) row.result_payload = p[1];
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.startsWith('DELETE FROM ai_request_run')) {
+      const row = runs[key(p[0],p[1])];
+      if (!row || row.status !== 'failed') return [{ affectedRows: 0 }];
+      delete runs[key(p[0],p[1])];
       return [{ affectedRows: 1 }];
     }
     if (sql.startsWith('UPDATE ai_request_run SET result_payload=NULL')) {
@@ -117,7 +131,8 @@ test('oversized prose failures persist a clear read-only receipt without a trunc
   })).rejects.toMatchObject({ code: 'AI_ANSWER_TOO_LONG' });
   const receipt = await f.guard.get('owner', 'prose-overflow');
   expect(receipt).toMatchObject({ status: 'failed', error: { code: 'AI_ANSWER_TOO_LONG' } });
-  expect(JSON.stringify(receipt)).toContain('请要求分段输出');
+  expect(receipt.error.message).toBe('answer overflow');
+  expect(receipt.error.interception).toMatchObject({ recovery: 'SYSTEM_RECOVERY', origin: 'infrastructure' });
   expect(receipt.result).toBeUndefined();
 });
 
@@ -137,7 +152,8 @@ test('external disconnect aborts the provider signal and rejects a late result w
   expect(receipt).toMatchObject({ status: 'failed', providerCalls: 1, error: { code: 'AI_REQUEST_CANCELLED' } });
   expect(f.lanes.owner.active_request_id).toBeNull();
   providerResponse.resolve('late paid answer'); await new Promise(resolve => setImmediate(resolve));
-  expect(afterProvider).not.toHaveBeenCalled(); expect(f.runs['owner:external-close'].result_payload).toBeNull();
+  expect(afterProvider).not.toHaveBeenCalled();
+  expect((await f.guard.get('owner', 'external-close')).result).toBeUndefined();
   await expect(f.make().run('owner', request('external-close'), budget => budget.invoke(provider)))
     .rejects.toMatchObject({ code: 'AI_REQUEST_CANCELLED' });
   expect(provider).toHaveBeenCalledTimes(1);
@@ -239,6 +255,39 @@ test('concurrent v3-chat requests cannot both reserve the last daily provider ca
   expect(provider).toHaveBeenCalledTimes(1);
   expect(f.runs['owner:day-a'].provider_calls).toBe(1);
   expect((await f.guard.get('owner','day-b')).error.code).toBe('AI_DAILY_CALL_LIMIT');
+});
+
+test.each([['v3-chat','v3-summary'],['v3-summary','v3-chat']])('shared daily quota is atomic for %s versus %s', async (firstLane, secondLane) => {
+  const f = fixture(), started = deferred(), hold = deferred(), provider = jest.fn(async () => { started.resolve(); return hold.promise; });
+  const attempt = (id, lane) => ({ requestId: id, lane, input: { storedTurn: id }, maxProviderCalls: 1,
+    maxToolCalls: lane === 'v3-summary' ? 0 : 8, dailyProviderLimit: 1 });
+  const first = f.make({ maxConcurrent: 2 }).run('owner', attempt('shared-first', firstLane), b => b.invoke(provider));
+  await started.promise;
+  const rival = jest.fn();
+  await expect(f.make({ maxConcurrent: 2 }).run('owner', attempt('shared-second', secondLane), b => b.invoke(rival)))
+    .rejects.toMatchObject({ code: 'AI_DAILY_CALL_LIMIT', providerCalls: 0 });
+  expect(rival).not.toHaveBeenCalled();
+  hold.resolve({ written: true }); await first;
+  const quota = f.operations.filter(operation => operation.sql.startsWith('SELECT COALESCE(SUM(provider_calls)'));
+  expect(quota.every(operation => operation.inTx && operation.sql.includes("lane IN ('v3-chat','v3-summary')"))).toBe(true);
+});
+
+test('summary request replay is durable, single-call, and forbids every tool', async () => {
+  const f = fixture(), provider = jest.fn(async () => ({ written: true }));
+  const attempt = { requestId: 'summary-stable', lane: 'v3-summary', input: { assistantMessageId: '2', sourceUserMessageId: '1' }, maxProviderCalls: 1, maxToolCalls: 0 };
+  const first = await f.guard.run('owner', attempt, async budget => {
+    expect(() => budget.tool('query_data', {})).toThrow();
+    const result = await budget.invoke(provider);
+    await expect(budget.invoke(provider)).rejects.toMatchObject({ code: 'AI_PROVIDER_CALL_LIMIT' });
+    return result;
+  });
+  await expect(f.make().run('owner', attempt, jest.fn())).resolves.toEqual(first);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(await f.guard.get('owner','summary-stable')).toMatchObject({ contractVersion: 3, providerCalls: 1, maxProviderCalls: 1 });
+  await expect(f.make().run('owner', { ...attempt, requestId: 'summary-invalid', maxToolCalls: 1 }, jest.fn()))
+    .rejects.toMatchObject({ code: 'AI_REQUEST_INVALID' });
+  await expect(f.make().run('owner', { ...attempt, requestId: 'summary-invalid2', maxProviderCalls: 2 }, jest.fn()))
+    .rejects.toMatchObject({ code: 'AI_REQUEST_INVALID' });
 });
 
 test('configured rate count is durable and a refused ID remains usable after window reset', async () => {
@@ -347,6 +396,168 @@ test('provider call budget is a hard cap and recursive/parallel invocation is st
   await expect(f.guard.run('owner',request('req-b',{lane:'legacy-chat', maxProviderCalls: 4 }),b => Promise.all([b.invoke(() => hold.promise),b.invoke(provider)]))).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' });
   hold.resolve('done'); expect(provider).toHaveBeenCalledTimes(1);
 });
+test.each([1, 6, 20])('V3 atomically reserves at most %s configured provider calls', async maximum => {
+  const f = fixture(), provider = jest.fn(async () => 'synthetic');
+  const attempt = request('dynamic-provider', { lane: 'v3-chat', maxProviderCalls: maximum, maxToolCalls: 50 });
+  const result = await f.guard.run('owner', attempt, async budget => {
+    for (let index = 0; index < maximum; index++) await budget.invoke(provider);
+    await expect(budget.invoke(provider)).rejects.toMatchObject({ code: 'AI_PROVIDER_CALL_LIMIT' });
+    return { contractVersion: 3, conversationId: 'offline', answer: '完成' };
+  });
+  expect(result.request).toMatchObject({ providerCalls: maximum, maxProviderCalls: maximum, maxToolCalls: 50, toolCalls: 0 });
+  expect(f.runs['owner:dynamic-provider']).toMatchObject({ provider_calls: maximum, max_provider_calls: maximum });
+  expect(provider).toHaveBeenCalledTimes(maximum);
+  expect(f.operations.filter(op => op.sql.includes('provider_calls=provider_calls+1')).every(op => op.inTx)).toBe(true);
+  await expect(f.make().run('owner', { ...attempt, maxProviderCalls: 1, maxToolCalls: 1 }, () => { throw Error('No replay work'); })).resolves.toEqual(result);
+  expect(provider).toHaveBeenCalledTimes(maximum);
+});
+
+test.each([1, 9, 13, 50])('V3 tools honor %s configured slots with canonical deduplication intact', async maximum => {
+  const f = fixture();
+  await f.guard.run('owner', request('dynamic-tool', { lane: 'v3-chat', maxToolCalls: maximum }), async budget => {
+    expect(budget.maxToolCalls).toBe(maximum);
+    for (let index = 0; index < maximum; index++) budget.tool('query', { page: index });
+    expect(() => budget.tool('query', { page: maximum })).toThrow(expect.objectContaining({ code: 'AI_LOOP_BLOCKED' }));
+    expect(() => budget.tool('query', { page: 0 })).toThrow(expect.objectContaining({ code: 'AI_LOOP_BLOCKED' }));
+    return null;
+  });
+});
+
+test.each([
+  { maxProviderCalls: 0 }, { maxProviderCalls: 21 }, { maxProviderCalls: 1.5 }, { maxProviderCalls: '5' },
+  { maxToolCalls: 0 }, { maxToolCalls: 51 }, { maxToolCalls: 1.5 }, { maxToolCalls: '8' }, { maxToolCalls: null },
+])('invalid V3 call allowance %j never reaches SQL or provider execution', async extra => {
+  const f = fixture(), work = jest.fn();
+  await expect(f.guard.run('owner', request('bad-v3', { lane: 'v3-chat', ...extra }), work)).rejects.toMatchObject({ code: 'AI_REQUEST_INVALID' });
+  expect(work).not.toHaveBeenCalled(); expect(f.operations).toHaveLength(0);
+});
+
+test.each(['business-chat', 'legacy-chat', 'ocr', 'local-draft'])('%s retains its twelve-tool default and cannot expand to thirteen', async lane => {
+  const f = fixture(), allowance = lane === 'local-draft' ? 0 : lane === 'legacy-chat' ? 4 : 1;
+  const attempt = request('legacy-tools', { lane, maxProviderCalls: allowance });
+  await f.guard.run('owner', attempt, async budget => {
+    expect(budget.maxToolCalls).toBe(12);
+    for (let index = 0; index < 12; index++) budget.tool('query', { page: index });
+    expect(() => budget.tool('query', { page: 12 })).toThrow(expect.objectContaining({ code: 'AI_LOOP_BLOCKED' }));
+    return null;
+  });
+  await expect(f.guard.run('owner', { ...attempt, requestId: 'expanded-legacy', maxToolCalls: 13 }, async () => null))
+    .rejects.toMatchObject({ code: 'AI_REQUEST_INVALID' });
+});
+
+const v3Result = (requestId, maximum = 7, tools = 13) => ({ contractVersion: 3, conversationId: 'offline-conversation', answer: '可核对答复',
+  toolTrace: [{ tool: 'query_data' }], request: { requestId, providerCalls: 2, maxProviderCalls: maximum, maxToolCalls: tools, toolCalls: 3 } });
+
+test.each([1, 7, 20])('dynamic V3 transaction recovery matches stored %s-call budget and replays across instances without work', async maximum => {
+  const f = fixture(), provider = jest.fn(async () => 'synthetic'), requestId = 'dynamic-recover';
+  const attempt = request(requestId, { lane: 'v3-chat', maxProviderCalls: maximum, maxToolCalls: 13 });
+  let result;
+  const work = jest.fn(async budget => {
+    await budget.invoke(provider);
+    result = v3Result(requestId, maximum); result.request.providerCalls = 1;
+    await f.guard.saveV3Recovery(f.executor, 'owner', requestId, result);
+    throw Error('Lost outer completion acknowledgement');
+  });
+  await expect(f.guard.run('owner', attempt, work)).rejects.toMatchObject({ code: 'AI_REQUEST_FAILED' });
+  expect(await f.make().get('owner', requestId)).toMatchObject({ status: 'completed', guardStatus: 'failed', recoveredFromV3Transaction: true, result });
+  await expect(f.make().run('owner', { ...attempt, maxProviderCalls: 1, maxToolCalls: 1 }, work)).resolves.toEqual(result);
+  expect(work).toHaveBeenCalledTimes(1); expect(provider).toHaveBeenCalledTimes(1);
+  const saved = f.operations.find(op => op.sql.includes("lane='v3-chat'") && op.sql.startsWith('UPDATE ai_request_run SET result_payload=?'));
+  expect(saved.sql).toContain('max_provider_calls=?'); expect(saved.p.slice(3)).toEqual([maximum, 1, NOW]);
+});
+
+test('a recovery payload cannot change its stored dynamic maximum or provider count', async () => {
+  const f = fixture(), requestId = 'dynamic-mismatch';
+  await f.guard.run('owner', request(requestId, { lane: 'v3-chat', maxProviderCalls: 7, maxToolCalls: 13 }), async budget => {
+    await budget.invoke(async () => null); await budget.invoke(async () => null);
+    await expect(f.guard.saveV3Recovery(f.executor, 'owner', requestId, v3Result(requestId, 6)))
+      .rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+    const wrongCalls = v3Result(requestId); wrongCalls.request.providerCalls = 1;
+    await expect(f.guard.saveV3Recovery(f.executor, 'owner', requestId, wrongCalls))
+      .rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+    return v3Result(requestId);
+  });
+});
+
+// FP-7 过期草稿重新发起（PLAN_AI_EXPIRED_DRAFT_REISSUE_20261212）：0 模型轮出的记账卡回执。
+// calls===0 时 v3RecoveryValid 只认两种形态；记账卡走的是 toolCalls=0 + request.zeroModel 的那一种。
+test('FP-7 的 0 模型记账卡回执：带 zeroModel 标记可保存并回放；缺标记按旧契约拒收', async () => {
+  const f = fixture(), requestId = 'reissue-zero-model';
+  const captureId = '11111111-2222-4333-8444-555555555555';
+  const reissue = () => ({ contractVersion: 3, conversationId: 'offline-conversation', answer: '已重新发起这笔过期的草稿，请在下方卡片核对后确认入账。',
+    datasets: [], chart: null, toolTrace: [], operationOutcome: { state: 'none' },
+    captureCard: { version: 1, captureId, conversationId: 'offline-conversation', turnId: requestId, status: 'open',
+      transactions: [{ fields: { amount: '5', direction: 0, transDate: '2026-12-12' }, missing: [], errors: [], complete: true }],
+      choices: { cards: [], categories: [] } },
+    request: { requestId, providerCalls: 0, maxProviderCalls: 7, maxToolCalls: 13, toolCalls: 0, zeroModel: true,
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0 } } });
+  const attempt = request(requestId, { lane: 'v3-chat', maxProviderCalls: 7, maxToolCalls: 13 });
+  const saved = await f.guard.run('owner', attempt, async () => {
+    const value = reissue();
+    await f.guard.saveV3Recovery(f.executor, 'owner', requestId, value);
+    const unmarked = reissue(); delete unmarked.request.zeroModel;
+    await expect(f.guard.saveV3Recovery(f.executor, 'owner', requestId, unmarked))
+      .rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+    return value;
+  });
+  expect(saved.captureCard.captureId).toBe(captureId);
+  expect(await f.make().get('owner', requestId)).toMatchObject({ status: 'completed', result: { captureCard: { captureId } } });
+});
+
+const invalidV3Receipts = [
+  ['stored model cap mismatch', value => { value.request.maxProviderCalls = 6; }],
+  ['fractional model cap', value => { value.request.maxProviderCalls = 7.5; }],
+  ['oversized model cap', value => { value.request.maxProviderCalls = 21; }],
+  ['provider count mismatch', value => { value.request.providerCalls = 1; }],
+  ['provider count above cap', value => { value.request.providerCalls = 8; }],
+  ['request identity mismatch', value => { value.request.requestId = 'foreign'; }],
+  ['missing tool count', value => { delete value.request.toolCalls; }],
+  ['missing tool cap', value => { delete value.request.maxToolCalls; }],
+  ['zero tool cap', value => { value.request.maxToolCalls = 0; }],
+  ['oversized tool cap', value => { value.request.maxToolCalls = 51; }],
+  ['fractional tool cap', value => { value.request.maxToolCalls = 1.5; }],
+  ['string tool cap', value => { value.request.maxToolCalls = '13'; }],
+  ['null tool cap', value => { value.request.maxToolCalls = null; }],
+  ['negative tool count', value => { value.request.toolCalls = -1; }],
+  ['fractional tool count', value => { value.request.toolCalls = 1.5; }],
+  ['string tool count', value => { value.request.toolCalls = '3'; }],
+  ['count above tool cap', value => { value.request.toolCalls = 14; }],
+  ['trace beyond attempts', value => { value.request.toolCalls = 0; }],
+  ['trace beyond cap', value => { value.toolTrace = Array(14).fill({ tool: 'calculate' }); }],
+  ['invalid trace shape', value => { value.toolTrace = {}; }],
+  ['new model budget without tool fields', value => { delete value.request.maxToolCalls; delete value.request.toolCalls; }],
+];
+
+test.each(invalidV3Receipts)('invalid V3 receipt %s cannot be saved or replayed in completed/failed storage', async (_, mutate) => {
+  const f = fixture(), requestId = 'invalid-dynamic', value = v3Result(requestId); mutate(value);
+  await expect(f.guard.saveV3Recovery(f.executor, 'owner', requestId, value)).rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+  const row = { id: requestId, lane: 'v3-chat', input_digest: digestInput({ lane: 'v3-chat', input: request(requestId).input }),
+    provider_calls: 2, max_provider_calls: 7, deadline_at: NOW + 1000, expires_at: NOW + 86400000, result_payload: encryptField(JSON.stringify(value)) };
+  for (const status of ['completed', 'failed']) {
+    f.runs['owner:' + requestId] = { ...row, status };
+    const receipt = await f.make().get('owner', requestId);
+    expect(receipt.status).toBe('failed'); expect(receipt.result).toBeUndefined();
+    const work = jest.fn();
+    await expect(f.make().run('owner', request(requestId, { lane: 'v3-chat', maxProviderCalls: 1, maxToolCalls: 1 }), work)).rejects.toMatchObject({ status: 409 });
+    expect(work).not.toHaveBeenCalled();
+  }
+});
+
+test('completed old five/eight V3 history remains legal even when current request settings are lower', async () => {
+  const f = fixture(), requestId = 'legacy-v3';
+  const value = v3Result(requestId, 5); delete value.request.maxToolCalls; delete value.request.toolCalls;
+  value.toolTrace = Array(8).fill({ tool: 'calculate' });
+  f.runs['owner:' + requestId] = { id: requestId, lane: 'v3-chat', status: 'completed', provider_calls: 2, max_provider_calls: 5,
+    input_digest: digestInput({ lane: 'v3-chat', input: request(requestId).input }), deadline_at: NOW + 1000,
+    expires_at: NOW + 86400000, result_payload: encryptField(JSON.stringify(value)) };
+  const work = jest.fn();
+  expect(await f.make().get('owner', requestId)).toMatchObject({ status: 'completed', result: value });
+  await expect(f.make().run('owner', request(requestId, { lane: 'v3-chat', maxProviderCalls: 1, maxToolCalls: 1 }), work)).resolves.toEqual(value);
+  expect(work).not.toHaveBeenCalled();
+  value.toolTrace.push({ tool: 'calculate' }); f.runs['owner:' + requestId].result_payload = encryptField(JSON.stringify(value));
+  expect(await f.make().get('owner', requestId)).toMatchObject({ status: 'failed', error: { code: 'AI_RECEIPT_UNAVAILABLE' } });
+});
+
 test('canonical repeated tools and different tools beyond the fixed cap end the turn', async () => {
   const f = fixture();
   await expect(f.guard.run('owner',request('req-a'),async b => { b.tool('query',{ x: 1,y: 2 }); b.tool('query',{ y: 2,x: 1 }); })).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' });
@@ -454,12 +665,17 @@ test('local drafts remain available after paid request quota but never consume o
   expect(f.lanes.owner.request_count).toBe(count);
   await expect(f.guard.run('owner',request('paid-7'),async()=>({done:true}))).rejects.toMatchObject({code:'AI_RATE_LIMIT'});
 });
-test('failed local draft request never repeats its writes and other lanes cannot claim a zero budget',async()=>{
+test('failed local draft without a persisted receipt stays non-replayable until the caller clears it',async()=>{
   const f=fixture(),work=jest.fn(async()=>{throw new Error('failed local write');});
   const local=request('local-a',{lane:'local-draft',maxProviderCalls:0});
   await expect(f.guard.run('owner',local,work)).rejects.toMatchObject({code:'AI_REQUEST_FAILED',providerCalls:0});
-  await expect(f.make().run('owner',local,work)).rejects.toMatchObject({status:409});
-  expect(work).toHaveBeenCalledTimes(1);
+  const retry=jest.fn(async()=>({draft:{id:'local'}}));
+  // guard 本身仍不自动重放：给出专用错误码，调用方明确清掉零副作用 tombstone 后才允许重试。
+  await expect(f.guard.run('owner',local,retry)).rejects.toMatchObject({status:409,code:'AI_LOCAL_DRAFT_RETRYABLE'});
+  expect(retry).not.toHaveBeenCalled();
+  expect(await f.guard.clearLocalDraftFailure('owner','local-a')).toBe(true);
+  expect((await f.guard.run('owner',local,retry)).draft.id).toBe('local');
+  expect(work).toHaveBeenCalledTimes(1);expect(retry).toHaveBeenCalledTimes(1);
   await expect(f.guard.run('owner',request('bad',{maxProviderCalls:0}),async()=>({}))).rejects.toMatchObject({status:400});
 });
 test.each(['business-chat','ocr'])('%s cannot be wired with a provider budget above one',async lane=>{
@@ -477,8 +693,39 @@ test('failed post-commit local history write recovers its transaction receipt wi
   await expect(f.guard.run('owner',local,work)).rejects.toMatchObject({code:'AI_REQUEST_FAILED'});
   const receipt=await f.make().get('owner',requestId);
   expect(receipt).toMatchObject({status:'completed',guardStatus:'failed',recoveredFromLocalTransaction:true,result:{draft:{id:'known-draft'}}});
+  // 已落草稿的失败回执不能被 clearLocalDraftFailure 清掉（否则会重复出草稿）
+  expect(await f.guard.clearLocalDraftFailure('owner',requestId)).toBe(false);
   expect((await f.make().run('owner',local,work)).draft.id).toBe('known-draft');
   expect(work).toHaveBeenCalledTimes(1);expect(provider).not.toHaveBeenCalled();
+});
+test('local draft readback uses the same owner, payload and lane without opening an admission transaction', async () => {
+  const fixtureState = fixture(), requestId = 'local-readback';
+  const input = { requestId, conversationId: 'conversation-a', fields: { amount: '10.00' } };
+  const prior = { contractVersion: 2, conversationId: input.conversationId, draft: { id: 'draft-a' },
+    request: { requestId, providerCalls: 0, maxProviderCalls: 0 } };
+  await expect(fixtureState.guard.run('owner', request(requestId, { lane: 'local-draft', input, maxProviderCalls: 0 }), async () => {
+    await fixtureState.guard.saveLocalRecovery(fixtureState.executor, 'owner', requestId, prior);
+    throw new Error('failed to append history after commit');
+  })).rejects.toMatchObject({ code: 'AI_REQUEST_FAILED' });
+  const restarted = fixtureState.make(), checkpoint = fixtureState.operations.length;
+  await expect(restarted.replayLocalDraft('owner', input)).resolves.toEqual(prior);
+  await expect(restarted.replayLocalDraft('other', input)).resolves.toBeNull();
+  await expect(restarted.replayLocalDraft('owner', { ...input, conversationId: 'conversation-b' })).rejects.toMatchObject({ code: 'AI_REQUEST_CONFLICT' });
+  await expect(restarted.replayLocalDraft('owner', { ...input, fields: { amount: '11.00' } })).rejects.toMatchObject({ code: 'AI_REQUEST_CONFLICT' });
+  expect(fixtureState.operations.slice(checkpoint).every(operation => operation.sql.startsWith('SELECT') && !operation.inTx)).toBe(true);
+});
+test('an unreadable failed local receipt cannot be deleted or retried even when no draft can be decrypted', async () => {
+  const fixtureState = fixture(), requestId = 'local-unreadable';
+  const input = { requestId, fields: { amount: '10.00' } };
+  const local = request(requestId, { lane: 'local-draft', input, maxProviderCalls: 0 });
+  await expect(fixtureState.guard.run('owner', local, async () => { throw new Error('failed local write'); })).rejects.toMatchObject({ code: 'AI_REQUEST_FAILED' });
+  fixtureState.runs[`owner:${requestId}`].result_payload = 'unreadable-ciphertext';
+  await expect(fixtureState.guard.replayLocalDraft('owner', input)).rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+  await expect(fixtureState.guard.clearLocalDraftFailure('owner', requestId)).resolves.toBe(false);
+  const work = jest.fn();
+  await expect(fixtureState.guard.run('owner', local, work)).rejects.toMatchObject({ status: 409 });
+  expect(work).not.toHaveBeenCalled();
+  expect(fixtureState.runs[`owner:${requestId}`].result_payload).toBe('unreadable-ciphertext');
 });
 test('local recovery expiry does not revive a used request or expose its old private payload',async()=>{
   const f=fixture(),requestId='local-expired';

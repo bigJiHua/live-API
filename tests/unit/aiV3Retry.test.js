@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
 const { fixture, calls, id } = require('../fixtures/aiV3MemoryFixture');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const plain = content => ({ role:'assistant', content });
 const owner = 'offline-memory-owner';
 const request = (f, overrides = {}) => ({ requestId:id(), message:'继续原问题', mode:'analysis',

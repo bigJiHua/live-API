@@ -12,12 +12,12 @@ jest.mock('../../src/modules/account/model/debit', () => ({ create: jest.fn() })
 jest.mock('../../src/modules/account/model/credit', () => ({ create: jest.fn() }));
 
 const { createAiService } = require('../../src/modules/ai/service');
-const { createDraftStore } = require('../../src/modules/ai/service/drafts');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createDraftStore } = require('../../src/modules/ai/service/business/drafts');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 const debit = require('../../src/modules/account/model/debit');
 const credit = require('../../src/modules/account/model/credit');
 const { preflightTransaction } = require('../../src/common/services/financialPreflight');
-const { createFinancialWorkflow } = require('../../src/modules/ai/service/financialWorkflow');
+const { createFinancialWorkflow } = require('../../src/modules/ai/service/business/financialWorkflow');
 const { createMemoryCandidateStore } = require('../helpers/aiFixture');
 
 const USER = 'owner-a';

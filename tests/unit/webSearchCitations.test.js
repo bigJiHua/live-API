@@ -1,5 +1,5 @@
-const { scrubWithCitations } = require('../../src/modules/ai/service/webSearchCitations');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
+const { scrubWithCitations } = require('../../src/modules/ai/service/search/webSearchCitations');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
 const URL = 'https://news.example.com/article';
 const egress = () => createEgressPolicy({ userId: 'private-user-id', extraSecrets: ['site-search-test-key'] });
 

@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 // Anonymous single-sentence equivalents of paid N10. The actual v3Service
 // answer builder runs, while any live DB/pool access is forbidden.
 const rows = () => ({ datasetId: 'card-repayments', domain: 'card', title: '信用卡还款历史',

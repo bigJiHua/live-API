@@ -1,4 +1,4 @@
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 const data = {
   datasetId: 'card-monthlyConsumption', domain: 'card', title: '卡月消费',
   queryMeta: { groupBy: 'cardMonth', rowsComplete: true, effectiveScope: { startDate: '2026-09-01', endDate: '2026-11-09' } },

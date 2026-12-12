@@ -1,7 +1,7 @@
-const { buildProvenEmptyQueryFacts, isProvenEmptyDataset } = require('../../src/modules/ai/service/queryEmptyFacts');
-const { DATASETS, getDatasetCapability } = require('../../src/modules/ai/service/datasetCapabilities');
-const { fundQueryFacts } = require('../../src/modules/ai/service/queryFundProse');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { buildProvenEmptyQueryFacts, isProvenEmptyDataset } = require('../../src/modules/ai/service/prose/queryEmptyFacts');
+const { DATASETS, getDatasetCapability } = require('../../src/modules/ai/service/query/datasetCapabilities');
+const { fundQueryFacts } = require('../../src/modules/ai/service/prose/queryFundProse');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 function empty(datasetId='work-salary') {
   const scope={ startDate:'2027-11-01', endDate:'2027-11-09' };
   return { datasetId, domain:DATASETS[datasetId], title:'匿名查询 '+datasetId, columns:[], rows:[], summary:{},

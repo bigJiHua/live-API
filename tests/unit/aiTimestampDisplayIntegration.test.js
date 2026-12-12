@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real database forbidden');}),getConnection:jest.fn(()=>{throw Error('Real database forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden in integration replay');})}));
-const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden in integration replay');})}));
+const {fixture: baseFixture,final,calls} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const asOf='2026-11-09T16:24:00.808Z';
 const scope={startDate:'2026-06-01',endDate:'2026-06-30'};
 function monthly(){return {datasetId:'finance-monthly',domain:'finance',title:'收支月度趋势',

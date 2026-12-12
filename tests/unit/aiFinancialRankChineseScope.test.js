@@ -1,7 +1,8 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {financialRankIssues:issues,normalizeFinancialRankClaims:normalize}=require('../../src/modules/ai/service/queryFinancialRankClaims');
-const {fixture,calls,final}=require('../fixtures/aiV3MemoryFixture'),capture=require('../fixtures/aiFinancialRankFixture.json');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {financialRankIssues:issues,normalizeFinancialRankClaims:normalize}=require('../../src/modules/ai/service/claims/queryFinancialRankClaims');
+const {fixture: baseFixture,calls,final} = require('../fixtures/aiV3MemoryFixture'),capture=require('../fixtures/aiFinancialRankFixture.json');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const d=capture.dataset;
 test('correct fully stated Chinese scope does not become a second row identity',()=>{
  for(const text of ['2026年6月1日至30日，6月2日支出最高。','2026年6月1日至6月30日，6月2日支出最高。','2026年6月1日至2026年6月30日，6月2日支出最高。','6月1日到30日，6月2日支出最高。']){expect(issues(text,[d])).toEqual([]);expect(normalize(text,[d])).toBe(text);}
@@ -17,4 +18,4 @@ test('actual combined service retains correct Chinese-scoped highest and origina
 test('actual combined service rejects wrong Chinese-scoped maximum without dropping approved dataset',async()=>{
  const f=setup('2026年6月1日至30日，6月18日支出1015.19元，支出最高。'),result=await f.send(capture.message);expect(result.answer).not.toContain('支出最高');expect(result.datasets[0].rows).toEqual(d.rows);
 });
-afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

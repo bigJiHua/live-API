@@ -4,10 +4,11 @@ const dayjs = require('dayjs');
 const utc = require('dayjs/plugin/utc');
 const timezone = require('dayjs/plugin/timezone');
 const Fund = require('../../modules/fund/model');
-const { AiError } = require('../../modules/ai/service/errors');
+const { AiError } = require('../../modules/ai/service/core/errors');
 const { toScaledInteger, scaledToString } = require('../utils/decimal');
 dayjs.extend(utc);
 dayjs.extend(timezone);
+const TODO_REMINDER_SCHEDULE = Object.freeze({ time: '09:00', timeZone: 'Asia/Shanghai' });
 
 // This registry is the only way an AI proposal reaches a business write. Field
 // names, table names and SQL operations never come from the provider response.
@@ -29,6 +30,14 @@ const todoFields = {
   happenDate: date, priority: Joi.number().integer().min(1).max(3), needRemind: Joi.boolean(),
   remindDays: Joi.number().integer().min(0).max(365), isRecurring: Joi.boolean(), remark: text(50).allow(''),
 };
+// 分类管理（PLAN_AI_CATEGORY_MANAGEMENT）：type 是 bus_category.type 的受控枚举；
+// icon_url 不向 AI 开放；remark 是分类备注列（非空业务数据，非流水备注）。
+const CATEGORY_TYPES = ['income', 'expense', 'asset', 'fixed', 'bank'];
+// 这些名称在业务读侧承载特殊流程（draftPolicy.specialNames / 分期识别），
+// 不允许 AI 新建同名分类，避免污染记账草稿与报表口径。
+const CATEGORY_RESERVED_NAMES = new Set(['转账', '提现', '购汇', '结汇', '还款', '信用卡还款',
+  '分期', '冲正', '退款', '证券买卖', 'installment', '信用卡分期', '初始化余额']);
+const VIRTUAL_BANK_IDS = new Set(['xxxx', 'yyyy']);
 const definitions = Object.freeze({
   'budget.create': { fields: { title: text(50), route: text(50).allow(''), budgetType: Joi.string().valid('吃', '买', '行'),
     budgetAmount: positiveMoney, cycle: Joi.string().valid('月', '季', '年'), planDate: date, notes: text(2000).allow('') },
@@ -54,6 +63,11 @@ const definitions = Object.freeze({
     date: date.required(), amount: returnAmount.required(),
   }).unknown(false)) }, required: ['fundId', 'entries'], target: 'fund' },
   'system.backup': { fields: {}, required: [], target: 'admin' },
+  // 新增分类：仅 name / categoryType / remark；icon_url 不开放，sort 由服务端按类型分配。
+  'category.create': { fields: { categoryType: Joi.string().valid(...CATEGORY_TYPES), name: text(50), remark: text(200).allow('') },
+    required: ['categoryType', 'name'] },
+  // 编辑分类：仅 remark 可写；target 用于 CAS 快照（校验目标存在/归属/未删）。
+  'category.update': { fields: { targetId, remark: text(200).allow('') }, required: ['targetId', 'remark'], target: 'category' },
 });
 
 function fail(message, code = 'AI_PROPOSAL_INVALID', status = 400) { throw new AiError(message, status, code); }
@@ -67,8 +81,17 @@ function normalizeBusinessFields(kind, input, { now = Date.now() } = {}) {
   // unknown key still fails validation even if its value is blank.
   for (const key of Object.keys(cleaned)) {
     if (!Object.hasOwn(definition.fields, key)) fail('提案包含未开放的字段', 'AI_ACTION_NOT_ALLOWED', 403);
-    if (cleaned[key] == null || (typeof cleaned[key] === 'string' && !cleaned[key].trim() && definition.required.includes(key))) delete cleaned[key];
+    // 分类备注允许提交空串以清空备注；这是本类唯一可写字段，不能当必填空值删掉。
+    const clearable = kind === 'category.update' && key === 'remark';
+    if (cleaned[key] == null || (typeof cleaned[key] === 'string' && !cleaned[key].trim() && definition.required.includes(key) && !clearable)) delete cleaned[key];
   }
+  if (kind === 'category.create') {
+    const name = String(cleaned.name || '').trim();
+    if (name && CATEGORY_RESERVED_NAMES.has(name.toLowerCase())) fail('该分类名称属于系统保留口径，请换一个名称', 'AI_CATEGORY_RESERVED', 400);
+    if (name && ['xxxx', 'yyyy'].includes(name.toLowerCase())) fail('该名称为系统虚拟账户保留，请换一个名称', 'AI_CATEGORY_RESERVED', 400);
+  }
+  if (kind === 'category.update' && VIRTUAL_BANK_IDS.has(String(cleaned.targetId || '').toLowerCase()))
+    fail('系统虚拟账户分类不开放 AI 修改', 'AI_ACTION_FORBIDDEN', 403);
   if (kind === 'diary.create') {
     if (!cleaned.date || cleaned.date === '今天') cleaned.date = shanghaiDate(now);
   }
@@ -96,6 +119,7 @@ const TARGETS = Object.freeze({
   card: { table: 'card_base', columns: 'id, alias, card_type, status, update_time, is_deleted', label: 'alias' },
   asset: { table: 'fixed_asset', columns: 'id, info, tag, status, buy_price, now_val, total_deprec, last_deprec_date, is_deleted', label: 'info' },
   fund: { table: 'fund', columns: 'id, fund_name, invest, net_value, market_val, rate, last_report_date, is_deleted', label: 'fund_name' },
+  category: { table: 'bus_category', columns: 'id, name, type, remark, sort, is_deleted', label: 'name' },
 });
 function snapshotOf(row, label, type) {
   // Show the old editable metadata so people can assess the proposed change.
@@ -103,7 +127,8 @@ function snapshotOf(row, label, type) {
   const revision = crypto.createHash('sha256').update(JSON.stringify(Object.keys(row).sort().map(key => [key, row[key]]))).digest('hex');
   const metadata = type === 'card' ? { alias: row.alias || '',status: row.status || '' }
     : type === 'todo' ? { content: row.content || '',happenDate: row.happen_date || null,status: row.status || '' }
-    : type === 'asset' ? { info: row.info || '',tag: row.tag || '',isDeleted: Boolean(Number(row.is_deleted)),status: row.status || '' } : {};
+    : type === 'asset' ? { info: row.info || '',tag: row.tag || '',isDeleted: Boolean(Number(row.is_deleted)),status: row.status || '' }
+    : type === 'category' ? { name: row.name || '',categoryType: row.type || '',remark: row.remark || '' } : {};
   return { id: row.id,type: type === 'asset' ? 'fixedAsset' : type,label: row[label] || '',...metadata,revision };
 }
 async function loadTarget(conn, userId, kind, fields, lock = false) {
@@ -123,6 +148,7 @@ async function loadTarget(conn, userId, kind, fields, lock = false) {
   const deleted = Number(row.is_deleted) === 1;
   if ((kind === 'fixedAsset.restore' || kind === 'fixedAsset.permanentDelete') ? !deleted : deleted) fail('目标状态已变化，请重新选择', 'AI_TARGET_CONFLICT', 409);
   if (type === 'card' && (['xxxx', 'yyyy'].includes(id) || /^virtual_/.test(row.card_type || ''))) fail('系统虚拟账户不开放修改', 'AI_ACTION_FORBIDDEN', 403);
+  if (type === 'category' && VIRTUAL_BANK_IDS.has(String(id).toLowerCase())) fail('系统虚拟账户分类不开放 AI 修改', 'AI_ACTION_FORBIDDEN', 403);
   return { row, targetSnapshot: snapshotOf(row, target.label, type) };
 }
 async function lockUser(conn, userId) {
@@ -134,7 +160,8 @@ async function assertTodoCapacity(conn, userId, happenDate, excludeId = '') {
   if (Number(rows[0]?.total) >= 10) fail('该日期已添加 10 个事件，达到每日上限');
 }
 function reminderTime(fields) {
-  return fields.needRemind ? String(dayjs.tz(`${fields.happenDate} 09:00:00`, 'Asia/Shanghai').subtract(fields.remindDays || 0, 'day').valueOf()) : null;
+  const { time, timeZone } = TODO_REMINDER_SCHEDULE;
+  return fields.needRemind ? String(dayjs.tz(`${fields.happenDate} ${time}`, timeZone).subtract(fields.remindDays || 0, 'day').valueOf()) : null;
 }
 async function updateFixed(conn, table, allowed, fields, whereSql, whereParams) {
   const keys = Object.keys(allowed).filter(key => fields[key] !== undefined);
@@ -179,7 +206,8 @@ function createAiBusinessActions({ now = Date.now, backupManager, schedule = set
       if (fields.isRecurring !== undefined) updates.isRecurring = fields.isRecurring ? 1 : 0;
       if (['needRemind', 'remindDays', 'happenDate'].some(key => fields[key] !== undefined)) {
         // Preserve the old reminder offset if only the event date is edited.
-        const oldOffset = target.remind_time && target.happen_date ? Math.round((dayjs.tz(`${target.happen_date} 09:00:00`, 'Asia/Shanghai').valueOf() - Number(target.remind_time)) / 86400000) : 0;
+        const oldOffset = target.remind_time && target.happen_date
+          ? Math.round((Number(reminderTime({ needRemind: true, happenDate: target.happen_date })) - Number(target.remind_time)) / 86400000) : 0;
         merged.remindDays = fields.remindDays ?? Math.max(0, Math.min(365, oldOffset));
         updates.remindTime = reminderTime(merged);
       }
@@ -240,6 +268,23 @@ function createAiBusinessActions({ now = Date.now, backupManager, schedule = set
         [scaledToString(profit, 4), scaledToString(marketCents, 2), rate, fields.fundId, userId]);
       if (result.affectedRows !== 1) fail('基金状态已变化', 'AI_TARGET_CONFLICT', 409);
       Object.assign(receipt, { recordId: fields.fundId, recordIds, count: recordIds.length });
+    } else if (kind === 'category.create') {
+      // 串行化本用户的分类写入；bus_category 无唯一约束，靠用户行锁 + 同名校验防重复。
+      await lockUser(conn, userId);
+      const name = String(fields.name).trim();
+      const type = fields.categoryType;
+      const [dup] = await conn.execute('SELECT id FROM bus_category WHERE user_id=? AND type=? AND name=? AND is_deleted=0 LIMIT 1', [userId, type, name]);
+      if (dup.length) fail('同名分类已存在，请勿重复创建', 'AI_CATEGORY_DUPLICATE', 409);
+      const [maxRow] = await conn.execute('SELECT MAX(sort) AS maxSort FROM bus_category WHERE user_id=? AND type=? AND is_deleted=0', [userId, type]);
+      const sort = Number(maxRow[0]?.maxSort || 0) + 1;
+      await conn.execute('INSERT INTO bus_category (id,user_id,name,type,sort,remark,is_deleted) VALUES (?,?,?,?,?,?,0)',
+        [recordId, userId, name, type, sort, fields.remark ?? null]);
+    } else if (kind === 'category.update') {
+      await lockUser(conn, userId);
+      // 只改 remark；传入空串即清空备注。name/type/sort/icon_url 永不写入。
+      await updateFixed(conn, 'bus_category', { remark: 'remark' }, { ...fields, remark: fields.remark ?? '' },
+        'WHERE id=? AND user_id=? AND is_deleted=0', [fields.targetId, userId]);
+      receipt.recordId = fields.targetId;
     } else if (kind === 'system.backup') {
       await recoverBackupJobs(conn);
       const [active] = await conn.execute("SELECT id FROM ai_background_job WHERE status IN ('queued','running') LIMIT 1 FOR UPDATE");
@@ -292,4 +337,4 @@ function createAiBusinessActions({ now = Date.now, backupManager, schedule = set
     prepare: (conn, userId, kind, fields, lock = false) => loadTarget(conn, userId, kind, fields, lock), execute, getReceipt, runBackupJob, recoverBackupJobs };
 }
 
-module.exports = { definitions, normalizeBusinessFields, createAiBusinessActions };
+module.exports = { definitions, normalizeBusinessFields, createAiBusinessActions, CATEGORY_TYPES, CATEGORY_RESERVED_NAMES, VIRTUAL_BANK_IDS, TODO_REMINDER_SCHEDULE };

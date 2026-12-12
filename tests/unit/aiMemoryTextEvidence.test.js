@@ -1,4 +1,4 @@
-const { memoryLineSnippet, memoryReadPage } = require('../../src/modules/ai/service/memoryTextEvidence');
+const { memoryLineSnippet, memoryReadPage } = require('../../src/modules/ai/service/memory/memoryTextEvidence');
 
 test('ME03 authoritative line length stays 307 while the full body is 404 characters', () => {
   const line = '超长验收关键字' + '汉'.repeat(300);

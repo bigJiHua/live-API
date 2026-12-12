@@ -5,9 +5,9 @@ jest.mock('../../src/common/config/db', () => ({
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Boundary test must not open a database'); }) }));
 jest.mock('axios', () => ({ get: jest.fn(() => { throw new Error('Unexpected provider call'); }),
   post: jest.fn(() => { throw new Error('Unexpected provider call'); }) }));
-const { executeTool, getTools } = require('../../src/modules/ai/service/tools');
-const { validateTool, todayShanghai } = require('../../src/modules/ai/service/validation');
-const { getConfig, capabilities } = require('../../src/modules/ai/service/config');
+const { executeTool, getTools } = require('../../src/modules/ai/service/query/tools');
+const { validateTool, todayShanghai } = require('../../src/modules/ai/service/business/validation');
+const { getConfig, capabilities } = require('../../src/modules/ai/service/core/config');
 const { createLegacyTestService: createTestService, createTestRepository, call, testEnv } = require('../helpers/aiFixture');
 const db = require('../../src/common/config/db');
 

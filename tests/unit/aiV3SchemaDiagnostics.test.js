@@ -1,5 +1,5 @@
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { validateOutput } = require('../../src/modules/ai/service/v3Schema');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { validateOutput, parseSingleJsonObject, getSingleJsonObjectFailureReason, KIND_FIELDS, OUTPUT_JSON_SCHEMA } = require('../../src/modules/ai/service/orchestration/v3Schema');
 
 const proposal = (kind = 'transaction.create', fields = { amount: '89.00' }) => ({ kind, fields });
 const getError = input => {
@@ -101,5 +101,46 @@ describe('V3 console-only output schema diagnostics', () => {
       { answer: '', chart: { datasetId: 'finance-monthly', type: 'bar', queryId: 'q_0123456789abcdef01234567', xKey: 'month', yKeys: ['expense'], title: '支出' } },
     ];
     for (const input of values) expect(validateOutput(input)).toEqual(input);
+  });
+
+  test('fixed asset model schema only prefills two fields while local compatibility retains six', () => {
+    const variants = OUTPUT_JSON_SCHEMA.properties.proposal.anyOf;
+    const asset = variants.find(value => value.properties?.kind.enum[0] === 'fixedAsset.create');
+    expect(Object.keys(asset.properties.fields.properties)).toEqual(['info', 'buyPrice']);
+    expect(asset.properties.fields.required).toEqual(['info', 'buyPrice']);
+    expect(asset.properties.fields.additionalProperties).toBe(false);
+    expect(KIND_FIELDS['fixedAsset.create']).toEqual(['info', 'tag', 'buyPrice', 'useYears', 'residualRate', 'buyDate']);
+    const input = { answer: '', proposal: proposal('fixedAsset.create', { info: '电脑', tag: '旧兼容字段', buyPrice: '5000', useYears: 3, residualRate: 5, buyDate: '2026-11-14' }) };
+    expect(validateOutput(input)).toEqual(input);
+  });
+});
+
+describe('private single JSON object parse reasons', () => {
+  const parseError = text => { try { parseSingleJsonObject(text); } catch (error) { return error; } throw new Error('Expected parse error'); };
+  test.each([
+    [null, 'type', false], [[], 'type', false], ['a'.repeat(30001), 'type', false],
+    ['[]', 'type', false], ['[{"answer":"x"}]', 'type', false], ['null', 'type', false],
+    ['"{\\"answer\\":\\"x\\"}"', 'type', false], ['{"answer":', 'incomplete', false],
+    ['{"answer":"x"', 'incomplete', false], ['说明 {"answer":"x"', 'incomplete', false],
+    ['{} {}', 'multiple', false], ['说明 {bad} {"answer":"x"}', 'multiple', false],
+    ['说明 {"answer":"x"} []', 'multiple', false], ['not json', 'syntax', false],
+    ['{"answer":bad}', 'syntax', true], ['{"answer":"建议归"餐饮""}', 'syntax', true],
+  ])('classifies failures without exposing candidate text', (text, reason, singleObjectEncoding) => {
+    const error = parseError(text);
+    expect(error).toMatchObject({ code: 'AI_INVALID_RESULT', message: '模型未返回唯一有效JSON对象' });
+    expect(getSingleJsonObjectFailureReason(error)).toBe(reason);
+    expect(Boolean(error.singleObjectEncoding)).toBe(singleObjectEncoding);
+    expect(Object.keys(error)).toEqual(['status', 'code']);
+    expect(JSON.stringify(error)).toBe('{"status":502,"code":"AI_INVALID_RESULT"}');
+  });
+  test('reason properties cannot spoof the private marker', () => {
+    expect(getSingleJsonObjectFailureReason({ reason: 'syntax', parseReason: 'syntax', singleObjectEncoding: true })).toBeNull();
+  });
+  test.each([
+    '说明\n{"answer":"括号{}与\\"引号","proposal":null}\n结束',
+    '已经理解。\n```json\n{"answer":"x","proposal":null}\n```',
+    '{"answer":"x","proposal":null}',
+  ])('preserves complete single objects and prose/fence extraction', text => {
+    expect(parseSingleJsonObject(text)).toMatchObject({ answer: expect.any(String), proposal: null });
   });
 });

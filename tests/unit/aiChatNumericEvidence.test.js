@@ -1,5 +1,5 @@
-const { evaluateCalc } = require('../../src/modules/ai/service/calcTools');
-const { verifyChatNumbers, sanitizeChatNumbers, buildPublishedNumberFacts, normalizedNumber } = require('../../src/modules/ai/service/chatNumericEvidence');
+const { evaluateCalc } = require('../../src/modules/ai/service/query/calcTools');
+const { verifyChatNumbers, sanitizeChatNumbers, buildPublishedNumberFacts, normalizedNumber } = require('../../src/modules/ai/service/claims/chatNumericEvidence');
 
 const assets = { datasetId: 'asset-composition', title: '账户余额组成', columns: [
   { key: 'name', label: '名称', type: 'text' }, { key: 'positiveAssets', label: '正资产', type: 'money' },
@@ -15,6 +15,40 @@ rows: [{ name: '沪深300指数A', principal: '12000.00', marketValue: '12850.00
   { name: '债基B', principal: '5400.00', marketValue: '5200.00', profit: '-200.00' }], summary: {} };
 const options = { datasets: [assets, funds] };
 const calc = expression => evaluateCalc({ expression, mode: 'money' });
+
+describe('published card identifiers', () => {
+  const card = { datasetId: 'card-cards', domain: 'card', title: '卡片', columns: [
+    { key: 'name', label: '卡片', type: 'text' }, { key: 'tail', label: '尾号', type: 'text' },
+    { key: 'creditLimit', label: '额度', type: 'money' }],
+  rows: [{ name: '招商银行借记卡', tail: '6001', creditLimit: '6002.00' }], summary: {} };
+  test.each(['尾号6001。', '尾号 ６００１。', 'ending in 6001.', '末4位6001。'])('validates an actual published tail: %s', answer => {
+    expect(verifyChatNumbers(answer, { datasets: [card] }).valid).toBe(true);
+  });
+  test.each(['尾号6002。', '最近到期的是尾号9999。', '如果尾号6002是我的卡。', '尾号6002.00。'])('money or hypothetical input cannot prove an absent tail: %s', answer => {
+    expect(verifyChatNumbers(answer, { datasets: [card], sourceMessage: answer, scenarioMessage: answer }).valid).toBe(false);
+    expect(sanitizeChatNumbers(answer, { datasets: [card] }).answer).not.toContain(answer);
+  });
+  test('a server-published card name or current candidate can establish its explicit tail', () => {
+    const named = { ...card, columns: [{ key: 'name', label: '卡片', type: 'text' }], rows: [{ name: '信用卡·尾号0750' }] };
+    expect(verifyChatNumbers('尾号0750。', { datasets: [named] }).valid).toBe(true);
+    expect(verifyChatNumbers('尾号750。', { datasets: [named] }).valid).toBe(false);
+    expect(verifyChatNumbers('尾号0750。', { choices: [{ cards: [{ ref: 'r_card', name: '主刷卡', tail: '0750' }] }] }).valid).toBe(true);
+    expect(verifyChatNumbers('尾号0750。', { choices: [{ categories: [{ ref: 'r_category', name: '尾号0750' }] }] }).valid).toBe(false);
+  });
+  test('the frozen evidence snapshot does not accept a later client/model tail mutation', () => {
+    const choices = [{ cards: [{ ref: 'r_card', name: '主刷卡', tail: '6001' }] }];
+    const { createResponseEvidence } = require('../../src/modules/ai/service/claims/chatNumericEvidence');
+    const evidence = createResponseEvidence({ choices });
+    choices[0].cards[0].tail = '6002';
+    expect(verifyChatNumbers('尾号6001。', { evidence, choices }).valid).toBe(true);
+    expect(verifyChatNumbers('尾号6002。', { evidence, choices }).valid).toBe(false);
+  });
+  test('English spending is a money word, not the embedded identifier word ending', () => {
+    const finance = { datasetId: 'finance-monthly', domain: 'finance', columns: [
+      { key: 'expense', label: '支出', type: 'money' }], rows: [{ expense: '6002.00' }], summary: { expense: '6002.00' } };
+    expect(verifyChatNumbers('Spending 6002.00.', { datasets: [finance] }).valid).toBe(true);
+  });
+});
 
 test.each(['净资产71,370元。', '净资产七万一千三百七十元。', '净资产7.137万元。'])('rejects the captured false net worth: %s', answer => {
   expect(verifyChatNumbers(answer, options)).toMatchObject({ valid: false, unsupportedNumbers: ['71370'] });

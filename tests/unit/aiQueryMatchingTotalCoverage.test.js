@@ -1,8 +1,8 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw new Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw new Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Real provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Real provider forbidden');})}));
 const crypto = require('crypto');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
 const id = () => crypto.randomUUID();
 const date = '2026-11-08';
 const now = () => new Date('2026-11-08T13:22:14Z');
@@ -96,7 +96,7 @@ function fixture(responses, { memoryStore, historyReader = { loadSummary: jest.f
 
 
 
-const publicDb=require('../../src/common/config/db'),publicProvider=require('../../src/modules/ai/service/deepseek');
+const publicDb=require('../../src/common/config/db'),publicProvider=require('../../src/modules/ai/service/core/deepseek');
 function matchingTotalFixture(){
   const clock=()=>new Date('2026-11-10T00:00:00Z'),answer='按已保存收益登记展示。',f=fixture([calls('query_data',{datasetId:'fund-history',startDate:'2026-01-01',endDate:'2026-11-09',filter:'基金甲',limit:50}),final({answer})],
     {clock,memoryStore:{list:jest.fn(async()=>({files:[],warnings:[],count:0,totalBytes:0}))}});

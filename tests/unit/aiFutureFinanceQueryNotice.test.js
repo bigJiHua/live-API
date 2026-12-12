@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({execute: jest.fn(() => {throw Error('Public DB forbidden');}), getConnection: jest.fn(() => {throw Error('Public DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
 const {fixture} = require('../fixtures/aiV3MemoryFixture');
-const futureNoticeHelper = require('../../src/modules/ai/service/futureFinanceQueryNotice');
+const futureNoticeHelper = require('../../src/modules/ai/service/prose/futureFinanceQueryNotice');
 const captured = require('../fixtures/aiX10FutureFinanceProviderCapture.json'), clone = x => structuredClone(x);
 let logs, errors;
 beforeEach(() => {logs = jest.spyOn(console, 'log').mockImplementation(() => {}); errors = jest.spyOn(console, 'error').mockImplementation(() => {});});

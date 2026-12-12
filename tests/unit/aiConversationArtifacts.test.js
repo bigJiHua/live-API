@@ -1,9 +1,9 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChatStream: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChatStream: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
 const { fixture, final, calls, id, now } = require('../fixtures/aiV3MemoryFixture');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { asksConversationArtifactState, loadConversationArtifactState, conversationArtifactStateAnswer } = require('../../src/modules/ai/service/conversationArtifacts');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { asksConversationArtifactState, loadConversationArtifactState, conversationArtifactStateAnswer } = require('../../src/modules/ai/service/conversation/conversationArtifacts');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 const row = (kind, status = 'pending', count = 1, ready = 1) => ({ kind, status, current_status: status, count, ready });
 function replay({ drafts = [row('transaction.create')], proposals = [row('diary.create')], mode = 'operate', grantError, readError, responses } = {}) {

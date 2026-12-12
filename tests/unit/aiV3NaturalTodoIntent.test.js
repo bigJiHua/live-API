@@ -1,4 +1,13 @@
-const { assertV3ProposalIntent, assertProposalIntent } = require('../../src/modules/ai/service/businessIntent');
+const { assertV3ProposalIntent, assertProposalIntent } = require('../../src/modules/ai/service/business/businessIntent');
+const { planTodoReminderDraft } = require('../../src/modules/ai/service/business/todoReminderDraft');
+
+test('确定性准备限于完整单项提醒，保留未覆盖的意图', () => {
+  const supported = '2026-11-28 上午9点提醒我「检查页面结果」';
+  expect(planTodoReminderDraft(supported)).toMatchObject({ proposal: { kind: 'todo.create', fields: { needRemind: true } } });
+  for (const message of [`${supported}，再说说本月支出`, `不要${supported}`, `举例：${supported}`, supported.replace('11-28', '02-30')]) {
+    expect(planTodoReminderDraft(message)).toBeNull();
+  }
+});
 
 test.each(['明天取快递', '明天去取快递', '我明天下午3点取快递', '后天去看医生', '下周一上午9:30开会', '2026-11-10去办证', '11月10号参加面试', '今晚跑步', '明天买菜', '今晚吃药', '后天打疫苗', '提醒我明天查看账单'])
   ('personal scheduled activity can create a reviewable todo: %s', message => {

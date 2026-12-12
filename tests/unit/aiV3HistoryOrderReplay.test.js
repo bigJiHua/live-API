@@ -1,9 +1,9 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const db = require('../../src/common/config/db');
 const { fixture, final, calls, id } = require('../fixtures/aiV3MemoryFixture');
-const { createHistoryReader } = require('../../src/modules/ai/service/historyReader');
+const { createHistoryReader } = require('../../src/modules/ai/service/conversation/historyReader');
 
 test.each([undefined, 'chat'])('the full history tool path preserves the earliest article and exact time (%s)', async mode => {
   const sourceTime = '2026-11-11T01:00:01.000Z', article = '# 第一篇\n\n春天里的小路。';

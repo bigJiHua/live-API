@@ -1,12 +1,14 @@
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：V3 编排/预览校验重放，套件级关闭 V4 对话内短路。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
 // Real V3 orchestration and preview validation with scripted model messages.
 // Public DB, transport and long-term memory reads fail closed.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const { fixture, final, calls, id, now } = require('../fixtures/aiV3MemoryFixture');
-const { buildPendingTransactionContext, pinPendingTransactionSupplement } = require('../../src/modules/ai/service/pendingTransactions');
+const { buildPendingTransactionContext, pinPendingTransactionSupplement } = require('../../src/modules/ai/service/business/pendingTransactions');
 const recorded = require('../fixtures/aiV3ReasoningQuality.json');
 const date = '2026-11-08';
 const taskInput = messages => JSON.parse(messages.find(message => message.role === 'user' && message.content.startsWith('TASK_INPUT:\n'))
@@ -169,8 +171,11 @@ test.each([['农业银行 7476', false], ['农业银行 6838', true]])
       expect(input.userTurns.indexOf(correction)).toBeGreaterThan(input.userTurns.indexOf(oldAccount));
       expect(input.userTurns).toHaveLength(10);
       if (accepted) {
-        expect(result.draft).toMatchObject({ amount: '8.50', transDate: date, accountId: 'fixture-ag-credit', status: 'pending' });
-        expect(f.legacy.prepareTransactionProposal).toHaveBeenCalledTimes(1);
+        expect(result.pendingTask).toMatchObject({ status: 'awaiting_confirmation',
+          items: [{ fields: { amount: '8.50', transDate: date }, missingFields: ['续接确认'] }] });
+        expect(result.pendingTask.items[0].sourceText).toContain(correction);
+        expect(result.draft).toBeUndefined();
+        expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
       } else {
         expect(result.draft).toBeUndefined();
         expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();

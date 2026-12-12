@@ -1,7 +1,7 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
 
-const { prepareFinanceDatasetQuery, readFinanceDataset } = require('../../src/modules/ai/service/financeDatasetRead');
-const { decimalString } = require('../../src/modules/ai/service/businessRead');
+const { prepareFinanceDatasetQuery, readFinanceDataset } = require('../../src/modules/ai/service/query/financeDatasetRead');
+const { decimalString } = require('../../src/modules/ai/service/business/businessRead');
 
 const asOf = '2026-11-12T04:00:00.000Z';
 const scope = { domains: ['finance'], startDate: '2023-11-12', endDate: '2026-11-12' };

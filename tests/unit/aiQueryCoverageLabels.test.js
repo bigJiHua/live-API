@@ -1,4 +1,4 @@
-const {queryCoverageProse}=require('../../src/modules/ai/service/queryCoverageProse');
+const {queryCoverageProse}=require('../../src/modules/ai/service/query/queryCoverageProse');
 const meta=(direction='expense',text='',groupBy)=>({effectiveScope:{startDate:'2026-06-01',endDate:'2026-06-30'},filters:{direction,text},matchedRowCount:2,returnedRowCount:1,sourceRecordCount:12,...(groupBy?{groupBy}:{})});
 const data=(datasetId,queryMeta,title='收支明细',domain='finance')=>({datasetId,domain,title,queryMeta});
 test('same dataset and range distinguishes direction and actual literal filters',()=>{

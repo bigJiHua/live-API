@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Public DB forbidden'); }) }));
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 
 const conversationId='10000000-0000-4000-8000-000000000001';
 const otherConversationId='10000000-0000-4000-8000-000000000002';

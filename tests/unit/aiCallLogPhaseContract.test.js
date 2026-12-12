@@ -1,11 +1,14 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid model forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
+  ...jest.requireActual('../../src/modules/ai/service/core/deepseek'),
+  deepseekChat: jest.fn(() => { throw new Error('Paid model forbidden'); }),
+}));
 const fs = require('fs');
 const path = require('path');
-const { createCallLogStore } = require('../../src/modules/ai/service/callLog');
+const { createCallLogStore } = require('../../src/modules/ai/service/core/callLog');
 const { fixture, calls, now } = require('../fixtures/aiV3MemoryFixture');
 test('a grounded reply persists its audit through the actual call-log writer within the SQL phase width', async () => {
-  const ddl = fs.readFileSync(path.join(__dirname, '../../mysql/migrations/019_consolidated_20261111.sql'), 'utf8');
+  const ddl = fs.readFileSync(path.join(__dirname, '../../mysql/migrations/018_consolidated_20261212.sql'), 'utf8');
   const width = Number(/`phase`\s+VARCHAR\((\d+)\)/i.exec(ddl)[1]);
   const stored = [];
   const executor = { execute: jest.fn(async (sql, values) => {

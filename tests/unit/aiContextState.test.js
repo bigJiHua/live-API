@@ -1,11 +1,11 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
-const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryContext } = require('../../src/modules/ai/service/queryContext');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryContext } = require('../../src/modules/ai/service/query/queryContext');
 const { sanitizeTaskContexts, upsertTaskContext, selectTaskContext, sanitizeQueryCoverage, attachQueryCoverage,
-  sanitizeContextSummary } = require('../../src/modules/ai/service/contextState');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+  sanitizeContextSummary } = require('../../src/modules/ai/service/conversation/contextState');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 const today = '2026-11-08';
 const build = (message, previous) => buildTaskContext({ message, today, previous });
 const pie = () => finalizeTaskContext(build('借记卡和信用卡数量比例给我饼图'), { status: 'succeeded', turnId: 'cards_pie' });

@@ -1,9 +1,9 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { validCountClaims } = require('../../src/modules/ai/service/queryCountClaims');
-const { stripVerifiedClockTokens } = require('../../src/modules/ai/service/queryTemporalProse');
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
-const { clearOrphanQueryHeadings, normalizeQueryPagination } = require('../../src/modules/ai/service/queryCoverageProse');
+const { validCountClaims } = require('../../src/modules/ai/service/claims/queryCountClaims');
+const { stripVerifiedClockTokens } = require('../../src/modules/ai/service/prose/queryTemporalProse');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { clearOrphanQueryHeadings, normalizeQueryPagination } = require('../../src/modules/ai/service/query/queryCoverageProse');
 
 // Anonymous equivalents of paid-response failures: no owner, transaction ID,
 // actual account name, actual amount, or live database is used in regression.

@@ -114,7 +114,7 @@ async function setup() {
     env.readOnlyGrants = await grantReadOnly(admin, target);
 
     env.phase = 'fixtures';
-    const today = require('../src/modules/ai/service/validation').todayShanghai();
+    const today = require('../src/modules/ai/service/business/validation').todayShanghai();
     for (let index = 0; index < CASES.length; index++) {
       const spec = CASES[index];
       const owner = uid(), category = uid(), incomeCategory = uid(), account = uid();
@@ -175,7 +175,7 @@ async function server() {
     AI_BUSINESS_ENABLED: 'true', AI_BUSINESS_DOMAINS: 'finance', AI_BUSINESS_ACTIONS: 'transaction.create',
     AI_ALLOW_SESSION_SETTINGS: 'false', PORT: String(env.apiPort),
   });
-  const { getConfig } = require('../src/modules/ai/service/config');
+  const { getConfig } = require('../src/modules/ai/service/core/config');
   const config = getConfig();
   assert.equal(config.mode, 'deepseek');
   assert.equal(config.dataSource, 'user-readonly');

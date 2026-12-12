@@ -1,7 +1,7 @@
 // Run the actual API middleware/routes without startup migrations or scheduled accounting jobs.
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
-const { getConfig } = require('../src/modules/ai/service/config');
+const { getConfig } = require('../src/modules/ai/service/core/config');
 const config = getConfig();
 if (config.mode !== 'deepseek' || config.dataSource !== 'user-readonly' || process.env.NODE_ENV === 'test') {
   throw new Error('Real AI verification requires DeepSeek and a real read-only database');

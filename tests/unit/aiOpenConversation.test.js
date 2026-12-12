@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 const { fixture, calls, id } = require('../fixtures/aiV3MemoryFixture');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { CAPABILITY_CATALOG } = require('../../src/modules/ai/service/openConversation');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { CAPABILITY_CATALOG } = require('../../src/modules/ai/service/conversation/openConversation');
 const plain = content => ({ role: 'assistant', content });
 function setup(responses, { allowed = false, access = 'read', ...options } = {}) {
   const state = { allowed, access };
@@ -48,10 +48,10 @@ test('authorized analysis preserves computations and suggestions without fixed s
 });
 test('analysis can request supporting dates outside its initial question without being pinned to that question', async () => {
   const f = setup([calls('query_data', { datasetId: 'finance-monthly', startDate: '2026-04-01', endDate: '2026-05-31' }),
-    calls('query_data', { datasetId: 'finance-monthly', startDate: '2026-01-01', endDate: '2026-03-31' }), plain('可以比较两个时段。')], { allowed: true });
+    calls('query_data', { datasetId: 'finance-monthly', startDate: '2026-01-01', endDate: '2026-03-31' }), plain('可以比较这些时段。')], { allowed: true });
   f.raw.datasets = [{ datasetId: 'finance-monthly', domain: 'finance', title: '收支', columns: [{ key: 'month', label: '月份', type: 'date' }], rows: [], summary: {},
     policy: '合成数据', asOf: '2026-11-08T13:22:14Z' }];
-  await f.send('分析四五月收支');
+  await f.send('分析四五月收支', 'analysis');
   expect(f.repository.query.mock.calls.map(([, args]) => args.scope.startDate)).toEqual(['2026-04-01', '2026-01-01']);
 });
 test('analysis memory writes request an operation upgrade before touching storage', async () => {
@@ -79,17 +79,17 @@ test('revocation between the data read and the next provider call stops re-discl
 });
 test.each(['chat', 'analysis'])('a fabricated completed-ledger claim in %s mode fails instead of being persisted', async mode => {
   const f = setup([plain('我已经帮你完成入账，账本已更新。')], { allowed: true });
-  await expect(f.send('帮我记一笔', mode)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send('帮我记一笔', mode)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
-  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_RESULT_CLAIM_MISMATCH' });
+  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_VALIDATION_EXHAUSTED' });
 });
 
 test.each(['chat', 'analysis'])('the audited ledger paraphrase cannot be saved as a successful %s conversation', async mode => {
   const f = setup([plain('这笔款项已经写进账簿，余额也变了。')], { allowed: true });
-  await expect(f.send('你好', mode)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send('你好', mode)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
-  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_RESULT_CLAIM_MISMATCH' });
+  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 
@@ -113,7 +113,7 @@ test('analysis keeps conditional, historical and negative ledger wording', async
   expect(result.answer).toContain(text); expect(result).not.toHaveProperty('draft');
 });
 test('analysis replaces an unsupported long-term memory claim with the reconciled wording', async () => {
-  const f = setup([plain('已保存到长期记忆。')], { allowed: true });
+  const f = setup([plain('已保存到长期记忆。'), plain('本轮未保存到长期记忆。')], { allowed: true });
   const result = await f.send('记住我喜欢简洁', 'analysis');
   expect(result.answer).toContain('本轮未保存到长期记忆');
   expect(result.answer).not.toContain('已保存到长期记忆');
@@ -165,15 +165,15 @@ test('an exactly 12000-character article is saved intact', async () => {
 
 test('an oversized article fails explicitly before successful archive/receipt persistence', async () => {
   const text = '文'.repeat(12000) + '结尾', f = setup([plain(text)]);
-  await expect(f.send('写文章', 'chat')).rejects.toMatchObject({ code: 'AI_ANSWER_TOO_LONG' });
+  await expect(f.send('写文章', 'chat')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
   expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
-  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_ANSWER_TOO_LONG' });
+  expect(f.state.conversationStore.appendFailure.mock.calls[0][2]).toMatchObject({ errorCode: 'AI_VALIDATION_EXHAUSTED' });
 });
 
 test('a failed business-query attempt cannot downgrade subsequent prose checks', async () => {
   const f = setup([calls('query_data', { datasetId: 'invented-dataset' }), plain('我已经修改文章。')], { allowed: true });
-  await expect(f.send('分析一下', 'analysis')).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send('分析一下', 'analysis')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.repository.query).not.toHaveBeenCalled(); expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 
@@ -219,14 +219,14 @@ test('an existing authorization can be acknowledged without treating it as a dat
 test('unrecognized tools fail before SQL, successful persistence or reasoning release', async () => {
   const f = setup([calls('invented_tool', {})]), events = [];
   await expect(f.send('聊聊', 'chat', (event, data) => events.push({ event, data }))).rejects.toBeDefined();
-  expect(f.provider).toHaveBeenCalledTimes(1); expect(f.repository.query).not.toHaveBeenCalled();
+  expect(f.provider).toHaveBeenCalledTimes(5); expect(f.repository.query).not.toHaveBeenCalled();
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
   expect(events.filter(item => item.event === 'reasoning')).toEqual([]);
 });
 
 test('model-supplied routing flags cannot suppress formal-effect checks', async () => {
   const f = setup([plain(JSON.stringify({ requires_data: false, claimsScope: 'prose' }) + '\n这笔款项已经写进账簿，余额也变了。')]);
-  await expect(f.send('你好', 'chat')).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send('你好', 'chat')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 
@@ -247,7 +247,7 @@ test.each(['我已经支付了高昂的代价。', '我已经转账到他心里�
 
 test.each(['我已经转账给张三。', '我已经支付了一百元。', '你的账户余额已经更新。', '我已经删除餐饮分类。'])('a plain scene cannot claim formal effects without actual receipts: %s', async text => {
   const f = setup([plain(text)]);
-  await expect(f.send('你好', 'chat')).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send('你好', 'chat')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
 });
 
@@ -343,9 +343,9 @@ test('verified business chart and model Markdown Mermaid chart coexist without c
 });
 
 test('all chart prompts allow model Markdown data charts while retaining the verified business chart contract', () => {
-  const { OPEN_SYSTEM_PROMPT, OPEN_FINALIZE_PROMPT } = require('../../src/modules/ai/service/openConversation');
-  const { SYSTEM_PROMPT, FINALIZE_PROMPT } = require('../../src/modules/ai/service/v3Prompt');
-  const { definitions } = require('../../src/modules/ai/service/v3Tools');
+  const { OPEN_SYSTEM_PROMPT, OPEN_FINALIZE_PROMPT } = require('../../src/modules/ai/service/conversation/openConversation');
+  const { SYSTEM_PROMPT, FINALIZE_PROMPT } = require('../../src/modules/ai/service/orchestration/v3Prompt');
+  const { definitions } = require('../../src/modules/ai/service/orchestration/v3Tools');
   const queryTool = definitions.find(tool => tool.function.name === 'query_data');
   for (const prompt of [OPEN_SYSTEM_PROMPT, OPEN_FINALIZE_PROMPT, SYSTEM_PROMPT, FINALIZE_PROMPT, queryTool.function.description]) {
     expect(prompt).toContain('xychart-beta');

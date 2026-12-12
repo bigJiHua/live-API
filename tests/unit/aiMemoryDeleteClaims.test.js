@@ -1,5 +1,5 @@
-const { reconcileMemoryDeleteClaims, validDeleteReceipt, validPartialDeleteReceipt, memoryDeleteFailureNotice } = require('../../src/modules/ai/service/memoryDeleteClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { reconcileMemoryDeleteClaims, validDeleteReceipt, validPartialDeleteReceipt, memoryDeleteFailureNotice } = require('../../src/modules/ai/service/memory/memoryDeleteClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const receipt = { deleted: true, path: 'preferences.md', revision: 'a'.repeat(64) };
 const partialReceipt = { saved: true, partialDeleted: true, changed: true, path: 'preferences.md', revision: 'b'.repeat(64) };
 

@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { validFundAmountClaims, fundQueryExplanation } = require('../../src/modules/ai/service/queryFundProse');
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { validFundAmountClaims, fundQueryExplanation } = require('../../src/modules/ai/service/prose/queryFundProse');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 // Anonymous monetary and name-prefix collisions; no real ledger fixture.
 const scope = { startDate: '2026-06-01', endDate: '2026-06-30' };
 const queryMeta = datasetId => ({ datasetId, effectiveScope: scope, filters: { direction: 'both', text: '' },

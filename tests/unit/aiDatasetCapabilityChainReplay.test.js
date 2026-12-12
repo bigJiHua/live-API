@@ -4,12 +4,12 @@ jest.mock('../../src/common/config/db', () => ({
   execute: jest.fn(() => { throw new Error('Public database forbidden in capability replay'); }),
   getConnection: jest.fn(() => { throw new Error('Public database forbidden in capability replay'); }),
 }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Paid supplier forbidden in offline capability replay'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const taskInput = messages => JSON.parse(messages.find(message => message.role === 'user'
   && message.content.startsWith('TASK_INPUT:\n')).content.slice('TASK_INPUT:\n'.length));

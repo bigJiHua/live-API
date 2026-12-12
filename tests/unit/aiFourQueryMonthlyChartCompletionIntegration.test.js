@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
 const {fixture,final}=require('../fixtures/aiV3MemoryFixture');
 const paid=require('../fixtures/aiFourQueryMonthlyChartPaidRegression.json');
 const mode='production',reports=[];
@@ -35,11 +35,11 @@ function setup({finalKind='controlled',missing=false,scopeMismatch=false,wrongCh
 }
 test('complete captured evidence receives no tools and hard-rejects further reads',async()=>{
  const f=setup({finalKind:'captured-extraneous'});
- await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_LOOP_BLOCKED'});
+ await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  const third=f.provider.mock.calls[2];expect(third[2].length===0).toBe(true);expect(third[3].toolChoice).toBe('none');
  expect(f.repository.query).toHaveBeenCalledTimes(4);expect(f.state.conversationStore.append).not.toHaveBeenCalled();
  expect(f.audits.filter(a=>a.phase==='tool-recovery')).toHaveLength(1);
- reports.push({name:'captured-extraneous',mode,providerFixtureCalls:3,repositories:4,finalToolsEmpty:third[2].length===0,notPersisted:true});
+ reports.push({name:'captured-extraneous',mode,providerFixtureCalls:5,repositories:4,finalToolsEmpty:third[2].length===0,notPersisted:true});
 });
 test('controlled final JSON uses real schema, chart, claims, persistence and receipt after all four captured reads',async()=>{
  const f=setup(),result=await f.send(paid.message);
@@ -68,7 +68,7 @@ test('controlled final JSON uses real schema, chart, claims, persistence and rec
   finalToolsEmpty:third[2].length===0,answer:result.answer,chart:result.chart,coverage:result.datasets.map(d=>({id:d.datasetId,rows:d.rows.length,summary:d.summary,meta:d.queryMeta}))});
 });
 test('unknown source coverage keeps third provider tools available',async()=>{
- const f=setup({finalKind:'captured-extraneous',missing:true});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_TOOL_ARGUMENT_INVALID'});
+ const f=setup({finalKind:'captured-extraneous',missing:true});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  expect(f.provider.mock.calls[2][2].length).toBeGreaterThan(0);expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 test('wrong effective scope is refused before completion or persistence',async()=>{
@@ -76,7 +76,7 @@ test('wrong effective scope is refused before completion or persistence',async()
  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 test('schema-invalid controlled final is refused without persistence',async()=>{
- const f=setup({finalKind:'malformed'});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_INVALID_RESULT'});
+ const f=setup({finalKind:'malformed'});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 test('existing proved monthly chart normalization pins a stale model id to the current query',async()=>{
@@ -85,10 +85,10 @@ test('existing proved monthly chart normalization pins a stale model id to the c
  expect(result.chart.queryId).not.toBe('q_'+'f'.repeat(24));
 });
 test('unproved chart dataset is refused without persistence',async()=>{
- const f=setup({wrongChartDataset:true});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_CHART_INVALID'});
+ const f=setup({wrongChartDataset:true});await expect(f.send(paid.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 afterAll(()=>{
  expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
- expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+ expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

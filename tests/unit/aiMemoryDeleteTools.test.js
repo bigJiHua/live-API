@@ -1,5 +1,5 @@
 const { memoryDeleteDefinitions, isMemoryDeleteTool, validateMemoryDeleteTool,
-  explicitMemoryDeleteRequest, validateMemoryDeleteEvidence } = require('../../src/modules/ai/service/memoryDeleteTools');
+  explicitMemoryDeleteRequest, validateMemoryDeleteEvidence } = require('../../src/modules/ai/service/memory/memoryDeleteTools');
 const revision = 'a'.repeat(64);
 const args = overrides => ({ path: 'preferences.md', expectedRevision: revision,
   evidence: { sourceTurn: 1, quote: '请删除关于颜色的记忆。' }, reason: '本轮明确要求删除颜色记忆', ...overrides });
@@ -65,3 +65,19 @@ test('a quote stripped of source negation cannot authorize deletion and an expli
   expect(() => validateMemoryDeleteEvidence(args({ evidence: { sourceTurn: 0, quote: '删除记忆 other.md' } }), {
     userTurns: ['删除记忆 other.md'], currentTurn: 0, readReceipts: [{ path: 'preferences.md', revision }] })).toThrow();
 });
+
+
+// 2026-11-21（87ec3c37 实测）：「忘记+沟通动词」=忘了做动作，不是删记忆——澄清回答
+// 含「你忘记问我用什么卡」曾被判成记忆请求，语义门（semantic.sourceRole）随之拒绝
+// 该轮作字段证据，账户证据永远挂不上。
+test.each([
+  ['回答澄清提问：本月 4 号，而且你忘记问我用什么卡支付了，我用了工商银行借记卡 6042'],
+  ['你忘记告诉我结果了'],
+  ['你忘记提醒我拿快递了'],
+])('forgot-to-act phrasing does not authorize deletion: %s', text => expect(explicitMemoryDeleteRequest(text)).toBe(false));
+test.each([
+  ['忘掉上面那条记忆'],
+  ['忘掉那条记忆'],
+  ['忘记我说的话'],
+  ['忘记我的偏好'],
+])('explicit memory-object deletion stays recognized: %s', text => expect(explicitMemoryDeleteRequest(text)).toBe(true));

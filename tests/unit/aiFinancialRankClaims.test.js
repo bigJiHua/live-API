@@ -1,4 +1,4 @@
-const {compare,financialRankIssues:issues,normalizeFinancialRankClaims:normalize}=require('../../src/modules/ai/service/queryFinancialRankClaims');
+const {compare,financialRankIssues:issues,normalizeFinancialRankClaims:normalize}=require('../../src/modules/ai/service/claims/queryFinancialRankClaims');
 const captured=require('../fixtures/aiFinancialRankFixture.json');
 const daily=()=>structuredClone(captured.dataset),clone=structuredClone;
 const pass=(text,data)=>expect(issues(text,data)).toEqual([]),fail=(text,data)=>expect(issues(text,data).length).toBeGreaterThan(0);

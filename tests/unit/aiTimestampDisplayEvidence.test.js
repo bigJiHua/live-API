@@ -2,8 +2,8 @@
 const {
   normalizeSavedTimestampDisplay,
   normalizeQueryTimestampDisplay,
-} = require('../../src/modules/ai/service/queryTimestampDisplay');
-const { stripVerifiedClockTokens } = require('../../src/modules/ai/service/queryTemporalProse');
+} = require('../../src/modules/ai/service/prose/queryTimestampDisplay');
+const { stripVerifiedClockTokens } = require('../../src/modules/ai/service/prose/queryTemporalProse');
 
 const clone = value => structuredClone(value);
 function accounts() {

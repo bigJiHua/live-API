@@ -1,9 +1,9 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw new Error('Default DB forbidden');})}));
 const crypto=require('crypto');
 const db=require('../../src/common/config/db');
-const {createTransactionCandidateStore}=require('../../src/modules/ai/service/transactionCandidates');
+const {createTransactionCandidateStore}=require('../../src/modules/ai/service/business/transactionCandidates');
 const {encryptField}=require('../../src/common/utils/fieldCrypto');
-const {digestInput}=require('../../src/modules/ai/service/requestGuard');
+const {digestInput}=require('../../src/modules/ai/service/core/requestGuard');
 const now=Date.parse('2026-11-06T04:00:00Z');
 
 function fixture({status='consumed',expired=false,tombstone=false,tampered=false}={}) {

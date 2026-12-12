@@ -3,7 +3,7 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('MySQL forbidden'); }) }));
 jest.mock('axios', () => ({ post: jest.fn(() => { throw new Error('AI forbidden'); }) }));
 const { createAiBusinessActions, normalizeBusinessFields } = require('../../src/common/services/aiBusinessActions');
-const { createBusinessProposalStore } = require('../../src/modules/ai/service/businessProposals');
+const { createBusinessProposalStore } = require('../../src/modules/ai/service/business/businessProposals');
 const NOW = Date.parse('2026-11-06T04:00:00Z'), USER = 'owner';
 const budget = { title: '交通预算', budgetType: '行', budgetAmount: '39.91', cycle: '月', planDate: '2026-11-30' };
 

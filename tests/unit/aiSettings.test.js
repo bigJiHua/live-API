@@ -6,9 +6,9 @@ jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 const axios = require('axios');
 const { createLegacyTestService: createTestService, testEnv } = require('../helpers/aiFixture');
-const { createSettingsStore, normalizeApiUrl } = require('../../src/modules/ai/service/settings');
-const { checkDeepseekConnection, deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createSettingsStore, normalizeApiUrl } = require('../../src/modules/ai/service/core/settings');
+const { checkDeepseekConnection, deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const env = testEnv({ AI_ALLOW_SESSION_SETTINGS: 'true' });
 const settings = { apiUrl: 'https://api.deepseek.com/v1', apiKey: 'synthetic-key-only', model: 'deepseek-flash' };
 const call = { role: 'assistant', content: null, tool_calls: [{ id: 'test_call', type: 'function', function: {

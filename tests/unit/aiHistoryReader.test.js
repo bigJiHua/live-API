@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
-const { createHistoryReader } = require('../../src/modules/ai/service/historyReader');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+const { createHistoryReader } = require('../../src/modules/ai/service/conversation/historyReader');
 const make = rows => {
   const executor = { execute: jest.fn().mockResolvedValue([rows]) };
   return { executor, reader: createHistoryReader({ executor }) };

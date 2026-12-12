@@ -1,4 +1,4 @@
-const { validCountClaims } = require('../../src/modules/ai/service/queryCountClaims');
+const { validCountClaims } = require('../../src/modules/ai/service/claims/queryCountClaims');
 
 const scope = month => ({ startDate: `2026-${month}-01`, endDate: `2026-${month}-${month === '06' ? '30' : '31'}` });
 function dataset(datasetId = 'finance-transactions', { month = '06', source = 268, returned = 50,
@@ -18,6 +18,39 @@ const details = () => dataset();
 const monthly = () => dataset('finance-monthly', { returned: 1, matched: 1 });
 const categories = () => dataset('finance-categories', { month: '05', source: 252, matched: 23, returned: 23,
   incomeCount: 50, expenseCount: 202 });
+
+describe('complete named card leaf counts', () => {
+  const named = () => ({ datasetId: 'card-cards', domain: 'card', truncated: false,
+    columns: [{ key: 'name', type: 'text' }, { key: 'tail', type: 'text' }],
+    rows: [{ name: '招商银行借记卡', tail: '6001', cardRef: 'r_named_card' }], summary: {},
+    queryMeta: { queryId: 'q_named_card', effectiveScope: scope('06'), rowsComplete: true,
+      matchedRowCount: 1, returnedRowCount: 1, sourceRecordCount: 1 } });
+  test('one named card needs no aggregate count field, while two named cards remain false', () => {
+    expect(validCountClaims('招商银行借记卡1张。', [named()])).toBe(true);
+    expect(validCountClaims('招商银行借记卡2张。', [named()])).toBe(false);
+    const two = named();
+    two.rows.push({ name: '工商银行信用卡', tail: '0750', cardRef: 'r_other_card' });
+    Object.assign(two.queryMeta, { matchedRowCount: 2, returnedRowCount: 2, sourceRecordCount: 2 });
+    expect(validCountClaims('招商银行借记卡1张。', [two])).toBe(true);
+  });
+  test.each([
+    value => { value.queryMeta = undefined; },
+    value => { value.queryMeta.rowsComplete = false; },
+    value => { value.truncated = true; },
+    value => { value.queryMeta.matchedRowCount = 100; },
+    value => { value.queryMeta.returnedRowCount = 2; },
+    value => { value.queryMeta.sourceRecordCount = 100; },
+    value => { value.datasetId = 'card-monthlyConsumption'; },
+    value => { value.datasetId = 'asset-composition'; },
+    value => {
+      value.rows.push({ ...value.rows[0], cardRef: 'r_same_name_other_card' });
+      Object.assign(value.queryMeta, { matchedRowCount: 2, returnedRowCount: 2, sourceRecordCount: 2 });
+    },
+  ])('missing, truncated, aggregate or ambiguous evidence does not prove a named card total (%#)', change => {
+    const value = named(); change(value);
+    expect(validCountClaims('招商银行借记卡1张。', [value])).toBe(false);
+  });
+});
 
 test.each([
   ['an equal monetary cell cannot authorize a total transaction count', '共50笔流水。', false],

@@ -3,8 +3,8 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('MySQL forbidden'); }) }));
 const crypto = require('node:crypto');
 const { createLegacyBusinessService: createBusinessService } = require('../helpers/legacyBusinessService');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const { createLegacyTestService: createTestService, createMemoryRequestGuard } = require('../helpers/aiFixture');
 const now = () => new Date('2026-11-05T08:00:00Z');
 

@@ -1,6 +1,6 @@
 jest.mock('axios', () => ({ post: jest.fn() }));
 const axios = require('axios');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const config = { model: 'deepseek-flash', apiKey: 'synthetic-secret' };
 
 describe('DeepSeek response boundary', () => {

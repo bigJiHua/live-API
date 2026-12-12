@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const composition = '查看当前已保存账户余额按账户类型及币种的资产组成。最多展示10条，并说明范围和数量。';
 const followup = '延续刚才这个查询，日期范围不变，清空文字筛选，改为只展示1条。告诉我范围里共有多少条、这次展示几条。';
@@ -65,7 +65,7 @@ afterEach(() => { errors.mockRestore(); });
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });
 
 test('composition wrong grain is rejected before SQL and corrected to full source aggregation once', async () => {
@@ -141,8 +141,9 @@ test('closed asset permission stays a hard error instead of a recoverable grain 
   await expect(f.send(composition)).rejects.toMatchObject({ code: 'AI_SCOPE_DENIED' });
   expect(readIds(f)).toEqual([]); expect(recovery(f)).toHaveLength(0); expect(f.provider).toHaveBeenCalledTimes(1); noBusinessWrites(f);
 });
-test('repeating the rejected detail packet cannot add SQL or a second recovery', async () => {
+test('repeating the rejected detail packet receives bounded feedback without adding SQL', async () => {
   const f = replay({ datasetId: 'account-balances', limit: 10 }, { repeat: true });
-  await expect(f.send(composition)).rejects.toMatchObject({ code: 'AI_TOOL_ARGUMENT_INVALID' });
-  expect(readIds(f)).toEqual([]); expect(recovery(f)).toHaveLength(1); expect(f.provider).toHaveBeenCalledTimes(2); noBusinessWrites(f);
+  const result = await f.send(composition);
+  expect(result.answer).toContain('查询未完成'); expect(result.datasets).toEqual([]);
+  expect(readIds(f)).toEqual([]); expect(recovery(f)).toHaveLength(4); expect(f.provider).toHaveBeenCalledTimes(5); noBusinessWrites(f);
 });

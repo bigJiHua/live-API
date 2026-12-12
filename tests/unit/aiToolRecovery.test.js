@@ -1,6 +1,6 @@
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { markToolParameterError, isToolParameterError, hasInvalidUserDates, toolErrorFeedback } = require('../../src/modules/ai/service/toolRecovery');
-const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/financeDatasetRead');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { markToolParameterError, isToolParameterError, hasInvalidUserDates, toolErrorFeedback } = require('../../src/modules/ai/service/orchestration/toolRecovery');
+const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/query/financeDatasetRead');
 test('only marked parameter-boundary errors can be corrected', () => {
   const databaseError = new AiError('SQL or preview failure', 400, 'AI_TOOL_ARGUMENT_INVALID');
   expect(isToolParameterError(databaseError)).toBe(false);

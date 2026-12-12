@@ -1,19 +1,19 @@
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
 
 let directory, store;
 const owner = 'timestamp-test-owner', filename = '时间偏好.md';
 const ownerHash = crypto.createHash('sha256').update(owner).digest('hex');
 const content = '中文 English：时间只是笔记内容。\n';
 beforeEach(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-memory-timestamp-test-'));
+  directory = await fs.mkdtemp(path.join(tempRoot, 'ai-memory-timestamp-test-'));
   store = createMemoryStore({ root: directory, now: () => new Date('2026-11-10T01:00:00.000Z') });
 });
 afterEach(async () => {
-  if (path.dirname(path.resolve(directory)) !== path.resolve(os.tmpdir()) || !path.basename(directory).startsWith('ai-memory-timestamp-test-')) throw Error('Unsafe timestamp test cleanup');
+  if (path.dirname(path.resolve(directory)) !== path.resolve(tempRoot) || !path.basename(directory).startsWith('ai-memory-timestamp-test-')) throw Error('Unsafe timestamp test cleanup');
   await fs.rm(directory, { recursive: true, force: true });
 });
 async function manualMetadata(created, updated, body = content) {

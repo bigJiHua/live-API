@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
 const {fixture,calls,final}=require('../fixtures/aiV3MemoryFixture');
 const reports=[];
 const memoryStore=()=>({list:jest.fn(async()=>({files:[],warnings:[]}))});
@@ -14,7 +14,7 @@ function assertSaved(f,result){
  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
  return saved;
 }
-afterEach(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterEach(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});
 test.each(['目前没有保存工资规则。','已查询目前保存的工资规则，没有记录。','查询匹配0条工资规则。'])('failed date packet cannot persist a false empty/success conclusion: %s',async answer=>{
  const f=setup([calls('query_data',dateError),final({answer})]),result=await f.send(request);
  const saved=assertSaved(f,result);reports.push({name:answer,answer:result.answer,queries:f.repository.query.mock.calls.length,savedTask:saved.taskContext?.status});
@@ -29,7 +29,7 @@ test('an invalid enum packet uses server-known parameter failure rather than mod
 });
 test('the safe failure fallback cannot repair an invalid output clarification packet',async()=>{
  const f=setup([calls('query_data',dateError),final({answer:'没有工资规则。',clarification:{question:'已查询并确认没有保存工资规则，请补充规则。',items:[]}})]);
- await expect(f.send(request)).rejects.toMatchObject({code:'AI_INVALID_RESULT'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
+ await expect(f.send(request)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
  reports.push({name:'malformed final schema remains rejected',rejected:true});
 });
 test('a correct date-error explanation remains usable and durable without any read',async()=>{
@@ -55,6 +55,6 @@ test('a corrected valid query keeps its actual complete empty evidence and succe
 });
 test('a provider that never queries and has no tool error still fails the original fresh-evidence guard',async()=>{
  const f=setup(Array.from({length:5},()=>final({answer:'目前没有保存工资规则。'})));
- await expect(f.send(request)).rejects.toMatchObject({code:'AI_QUERY_EVIDENCE_REQUIRED'});expect(f.repository.query).not.toHaveBeenCalled();expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
+ await expect(f.send(request)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(f.repository.query).not.toHaveBeenCalled();expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
  reports.push({name:'no error cannot bypass fresh evidence',rejected:true});
 });

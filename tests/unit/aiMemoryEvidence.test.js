@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path');
-const {createMemoryStore}=require('../../src/modules/ai/service/memoryStore');
-const {validateMemoryContentEvidence,memoryFailureNotice}=require('../../src/modules/ai/service/memoryEvidence');
+const {createMemoryStore}=require('../../src/modules/ai/service/memory/memoryStore');
+const {validateMemoryContentEvidence,memoryFailureNotice}=require('../../src/modules/ai/service/memory/memoryEvidence');
 const roots=[],base=path.resolve(__dirname,'../../../temp/ai-all23-20261109');
 afterAll(async()=>{for(const root of roots){const relative=path.relative(base,path.resolve(root));if(!relative||relative.startsWith('..')||path.isAbsolute(relative))throw new Error('Unsafe proposed-test cleanup');await fs.rm(root,{recursive:true,force:true});}});
 test('provenance rejects contradictory body and removed negation',()=>{

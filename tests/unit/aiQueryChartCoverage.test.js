@@ -1,4 +1,4 @@
-const { queryChartPresentation } = require('../../src/modules/ai/service/queryChartCoverage');
+const { queryChartPresentation } = require('../../src/modules/ai/service/query/queryChartCoverage');
 const id = 'q_' + 'a'.repeat(24);
 const scope = { startDate: '2026-06-01', endDate: '2026-06-30' };
 const make = (count = 10) => ({ datasetId: 'finance-transactions', title: '收支明细', domain: 'finance',

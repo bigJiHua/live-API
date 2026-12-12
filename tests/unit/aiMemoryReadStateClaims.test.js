@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
-const { reconcileMemoryClaims } = require('../../src/modules/ai/service/memoryClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { reconcileMemoryClaims } = require('../../src/modules/ai/service/memory/memoryClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const captures = require('../fixtures/aiMemoryReadStateCaptured.json');
 const m02 = captures.find(item => item.caseId === 'M02'), m05 = captures.find(item => item.caseId === 'M05');
 const actual02 = m02.rawAnswer, actual05 = m05.rawAnswer, read02 = m02.files, read05 = m05.files;

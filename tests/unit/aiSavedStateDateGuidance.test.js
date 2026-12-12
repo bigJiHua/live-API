@@ -1,4 +1,4 @@
-const { correctSavedStateDateGuidance, readableQueryProse } = require('../../src/modules/ai/service/queryCoverageProse');
+const { correctSavedStateDateGuidance, readableQueryProse } = require('../../src/modules/ai/service/query/queryCoverageProse');
 const titles = { 'work-rules': '工资规则参考', 'work-salary': '已登记每日工资',
   'fund-holdings': '基金登记汇总', 'fund-history': '基金日收益登记历史',
   'card-repayments': '信用卡还款历史', 'account-balances': '账户余额快照',

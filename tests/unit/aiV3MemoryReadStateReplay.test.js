@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Public DB forbidden'); }), getConnection: jest.fn(() => { throw Error('Public DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
-const { fixture, final, calls } = require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
+const { fixture: baseFixture, final, calls } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const captures = require('../fixtures/aiMemoryReadStateCaptured.json');
 const clone = value => structuredClone(value);
 let log, error, warn;
@@ -9,7 +10,7 @@ afterEach(() => {
   log.mockRestore(); error.mockRestore(); warn.mockRestore();
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });
 function store(entries) {
   return { list: jest.fn(async () => ({ files: entries, warnings: [], totalBytes: entries.reduce((total, file) => total + file.bytes, 0), truncated: false })),
@@ -46,7 +47,7 @@ test('a successful read does not authorize a current-turn saved claim or a ledge
   const result = await read.send('Read my saved memory first.');
   expect(result.answer).toContain('No long-term memory was saved in this turn'); expect(memoryStore.write).not.toHaveBeenCalled();
   const business = make('From your saved memory: I have updated the ledger.');
-  await expect(business.send('Read my saved memory first.')).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(business.send('Read my saved memory first.')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(business.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(business.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 

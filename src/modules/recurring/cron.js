@@ -115,7 +115,7 @@ async function scanOnce() {
 }
 
 /**
- * 启动定时扫描（幂等：重复调用会先清理旧定时器，避免 nodemon 热重载重复注册）
+ * 启动定时扫描（幂等：重复调用会先清理旧定时器，避免重复注册）
  */
 function start() {
   if (!ENABLED) {

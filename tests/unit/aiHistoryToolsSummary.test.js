@@ -1,9 +1,9 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-const { sanitizeHistoryToolsSummary, buildHistoryToolsSummary } = require('../../src/modules/ai/service/historyToolsSummary');
-const { selectHistoryTurns, buildHistoryContext } = require('../../src/modules/ai/service/historyContext');
-const { selectBudgetedHistory, estimateTokens } = require('../../src/modules/ai/service/modelContext');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+const { sanitizeHistoryToolsSummary, buildHistoryToolsSummary } = require('../../src/modules/ai/service/conversation/historyToolsSummary');
+const { selectHistoryTurns, buildHistoryContext } = require('../../src/modules/ai/service/conversation/historyContext');
+const { selectBudgetedHistory, estimateTokens } = require('../../src/modules/ai/service/orchestration/modelContext');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 const date = '2026-11-12';
 const querySummary = { version: 1, tools: [{ name: 'query_data', datasetId: 'card-monthlyConsumption' }],
   chart: { type: 'line', datasetId: 'card-monthlyConsumption' } };
@@ -23,11 +23,23 @@ test('the summary allowlist rejects fabricated tool and dataset names and caps d
     ...['finance-monthly', 'finance-daily', 'finance-categories', 'finance-transactions', 'card-cards', 'card-counts', 'card-bills', 'card-pools']
       .map(datasetId => ({ name: 'query_data', datasetId }))];
   const result = sanitizeHistoryToolsSummary({ version: 1, tools, chart: { type: 'javascript', datasetId: 'finance-monthly' } });
-  expect(result.tools).toHaveLength(8);
+  expect(result.tools).toHaveLength(10);
   expect(result.tools[0]).toEqual({ name: 'query_data' });
   expect(result.tools.filter(tool => tool.name === 'memory_read')).toHaveLength(1);
   expect(result.chart).toBeNull();
   expect(JSON.stringify(result)).not.toMatch(/curl|not-a-dataset|private\.md|javascript/);
+});
+
+test('expanded history provenance keeps more than eight distinct observed datasets without copying arguments or unbounded text', () => {
+  const { DATASETS } = require('../../src/modules/ai/service/query/datasetCapabilities');
+  const trace = Object.keys(DATASETS).map(datasetId => ({ tool: 'query_data', datasetId, args: { text: 'x'.repeat(20000) }, records: 50 }));
+  trace.push({ tool: 'calculate', expression: '9+1' });
+  const result = buildHistoryToolsSummary({ business: { toolTrace: [...trace, ...trace] } });
+  expect(result.tools).toHaveLength(trace.length); expect(result.tools.length).toBeGreaterThan(8);
+  expect(result.tools.at(-1)).toEqual({ name: 'calculate' });
+  expect(JSON.stringify(result).length).toBeLessThan(5000);
+  expect(JSON.stringify(result)).not.toMatch(/args|records|expression|xxxxxxxx/);
+  expect(sanitizeHistoryToolsSummary(querySummary)).toEqual(querySummary);
 });
 
 test('legacy evidence may identify its known tool without fabricating a dataset or chart', () => {

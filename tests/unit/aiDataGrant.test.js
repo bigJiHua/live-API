@@ -1,5 +1,5 @@
-const { createDataGrantStore } = require('../../src/modules/ai/service/dataGrant');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createDataGrantStore } = require('../../src/modules/ai/service/business/dataGrant');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 // D-027：白名单存储与预览门控。executor 用内存表模拟 ai_data_grant 单行 upsert。
 function memoryExecutor() {

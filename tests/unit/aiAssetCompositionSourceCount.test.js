@@ -1,5 +1,5 @@
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
-const { selectSnapshot } = require('../../src/modules/ai/service/v3Tools');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
+const { selectSnapshot } = require('../../src/modules/ai/service/orchestration/v3Tools');
 const scope = { startDate: '2026-11-01', endDate: '2026-11-09' };
 const group = (type, currency, count, missingSnapshots = 0) => ({ type, currency, count, missingSnapshots,
   positiveAssets: '1.00', creditDebt: '0.00', creditOverflow: '0.00', otherDebt: '0.00' });

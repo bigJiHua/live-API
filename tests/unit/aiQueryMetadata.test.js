@@ -1,5 +1,5 @@
-const { validateQueryMeta } = require('../../src/modules/ai/service/queryMetadata');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
+const { validateQueryMeta } = require('../../src/modules/ai/service/query/queryMetadata');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
 
 const scope = { domains: ['finance'], startDate: '2026-06-01', endDate: '2026-06-30' };
 const range = { startDate: scope.startDate, endDate: scope.endDate };

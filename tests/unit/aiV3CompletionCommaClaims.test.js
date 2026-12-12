@@ -1,4 +1,4 @@
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const pending={draft:{id:'pending-only',status:'pending',missingFields:[]}};
 const receipt=kind=>({kind,recordId:'real-record',committedAt:1});
 

@@ -1,18 +1,22 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live database forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
-const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
+const { fixture: baseFixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const owner = 'offline-memory-owner';
 const oldRecord = '我喜欢蓝色。';
 const remainingRecord = '我不喜欢噪音。';
 const deletionRequest = '请删除关于蓝色的记忆。';
 let root;
-beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'v3-memory-empty-patch-replay-')); });
-afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
+beforeEach(async () => { root = await fs.mkdtemp(path.join(tempRoot, 'v3-memory-empty-patch-replay-')); });
+afterEach(async () => {
+  if (path.dirname(path.resolve(root)) !== path.resolve(tempRoot) || !path.basename(root).startsWith('v3-memory-empty-patch-replay-')) throw new Error('Unsafe cleanup');
+  await fs.rm(root, { recursive: true, force: true });
+});
 
 async function setup() {
   const memoryStore = createMemoryStore({ root, now });
@@ -58,7 +62,7 @@ test('a real partial deletion does not authorize a shared ledger deletion and fa
   const s = await setup();
   const f = fixture([calls('memory_read', { path: s.before.path }), calls('memory_write', s.patch()),
     final({ answer: '已删除记忆中的蓝色偏好和账本。' })], { memoryStore: s.memoryStore });
-  await expect(f.send(deletionRequest)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH',
+  await expect(f.send(deletionRequest)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED',
     message: expect.stringContaining('部分记忆修改已生效') });
   expect((await s.memoryStore.read(owner, { path: s.before.path })).content.trim()).toBe(remainingRecord);
   expect(f.state.conversationStore.appendFailure).toHaveBeenCalledWith(owner, f.conversationId,

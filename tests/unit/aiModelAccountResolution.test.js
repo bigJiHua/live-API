@@ -1,4 +1,4 @@
-const { executeTool } = require('../../src/modules/ai/service/tools');
+const { executeTool } = require('../../src/modules/ai/service/query/tools');
 const proposal = { direction: 0, amount: '12', currency: 'CNY', transDate: '2026-11-06',
   categoryId: 'food', accountId: 'one', payMethod: '银行卡', remark: '' };
 const context = accounts => ({ scene: 'chat', userId: 'owner', today: '2026-11-06', origin: 'model',

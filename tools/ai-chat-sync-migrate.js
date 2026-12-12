@@ -1,13 +1,9 @@
 // Apply the consolidated AI migration. Never dispatch accounting migrations.
-const fs = require('fs');
-const path = require('path');
 const assert = require('assert/strict');
 const db = require('../src/common/config/db');
-const FILE = '019_consolidated_20261111.sql';
+const { FILE, readSection } = require('./ai-migration-sections');
 async function main() {
-  const statements = fs.readFileSync(path.join(__dirname, '../mysql/migrations', FILE), 'utf8')
-    .replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/)
-    .map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
+  const statements = readSection('019');
   assert.ok(statements.every(sql => /^CREATE TABLE IF NOT EXISTS `ai_|^ALTER TABLE `ai_(?:conversation|call_log)`|^INSERT IGNORE INTO `ai_provider_profile`/i.test(sql)), 'Only AI schema DDL is permitted');
   await db.execute(`CREATE TABLE IF NOT EXISTS _migrations (
     filename VARCHAR(255) NOT NULL PRIMARY KEY,

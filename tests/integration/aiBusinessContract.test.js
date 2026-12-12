@@ -10,19 +10,52 @@ const { readFileSync } = require('fs');
 const { resolve } = require('path');
 const { createAiRouter } = require('../helpers/legacyBusinessRouter');
 const { createLegacyBusinessService: createBusinessService } = require('../helpers/legacyBusinessService');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 // Historical V2 preview validation is explicit test-only code. Shared Web
 // result/proposal validation still comes from the current production source.
 function webContracts() {
-  const source = file => readFileSync(resolve(__dirname,'../../../web/src/utils',file),'utf8')
-    .replace(/^import[\s\S]*?;\s*/gm,'').replace(/^export /gm,'');
-  const legacy = Function(source('aiContract.js') + '\nreturn {legacyResult:validateAiResult,legacyDraft:validateAiDraft,legacyMessages:validateAiMessages};')();
-  const preview = readFileSync(resolve(__dirname,'../../../web/tests/helpers/legacyAiBusinessContract.mjs'),'utf8')
-    .replace(/^import[\s\S]*?;\s*/gm,'').replace(/^export /gm,'');
-  return Function('AI_DOMAINS',...Object.keys(legacy),source('aiBusinessContract.js') + '\n' + preview +
-    '\nreturn {validateAiPreview,validateAiBusinessResult,validateAiProposal,validateAiSession,validateAiReceipt,validateAiPreviewCancellation};')(
-      ['finance','account','card','budget','todo','work','asset','fixedAsset','fund','installment'],...Object.values(legacy));
+  const files = new Map([
+    ...['aiTurn.js', 'aiContract.js', 'aiInterception.js', 'aiBusinessContinuation.js', 'aiSemanticTask.js', 'aiFinancialCheck.js', 'aiBusinessContract.js']
+      .map(file => [file, resolve(__dirname, '../../../web/src/utils', file)]),
+    ['legacyAiBusinessContract.mjs', resolve(__dirname, '../../../web/tests/helpers/legacyAiBusinessContract.mjs')],
+  ]);
+  const source = (file, imports) => {
+    if (!files.has(file)) throw new Error(`Unknown Web contract source: ${file}`);
+    const inject = (_statement, names, module) => {
+      if (!Object.hasOwn(imports, module)) throw new Error(`Unmapped Web contract dependency: ${file} -> ${module}`);
+      const bindings = names.split(',').map(name => {
+        const match = name.trim().match(/^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/);
+        if (!match || !Object.hasOwn(imports[module], match[1])) throw new Error(`Unmapped Web contract symbol: ${file} -> ${module}: ${name}`);
+        return match[2] ? `${match[1]}: ${match[2]}` : match[1];
+      });
+      return `const { ${bindings.join(', ')} } = imports[${JSON.stringify(module)}];\n`;
+    };
+    const body = readFileSync(files.get(file), 'utf8')
+      .replace(/^import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];[ \t]*(?:\r?\n)?/gm, inject)
+      .replace(/^export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];[ \t]*(?:\r?\n)?/gm, inject)
+      .replace(/^export\s+(?=(?:function|const|let|class)\b)/gm, '');
+    if (/^(?:import|export)\b/m.test(body)) throw new Error(`Unsupported Web contract module syntax: ${file}`);
+    return body;
+  };
+  const load = (file, names, imports = {}) => Function('imports', source(file, imports) + `\nreturn {${names.join(',')}};`)(imports);
+  const turn = load('aiTurn.js', ['AI_DOMAINS']);
+  const legacy = load('aiContract.js', ['validateAiResult', 'validateAiDraft', 'validateAiMessages']);
+  const interception = load('aiInterception.js', ['validateAiInterception']);
+  const continuation = load('aiBusinessContinuation.js', ['sanitizeAiBusinessContinuation']);
+  const semantic = load('aiSemanticTask.js', ['validateAiBookingPolicy', 'validateAiSemanticSummary', 'getAiBookingPolicySummary']);
+  const financial = load('aiFinancialCheck.js', ['validateAiFinancialEnvelope', 'validateAiFinancialCheck', 'validateAiTransactionPreflight'], {
+    './aiContract.js': legacy,
+  });
+  const business = load('aiBusinessContract.js', ['validateAiBusinessResult', 'validateAiProposal', 'validateAiSession', 'validateAiReceipt',
+    'validateAiDatasets', 'validateAiChoices'], {
+    './aiTurn.js': turn, './aiContract.js': legacy, './aiInterception.js': interception,
+    './aiBusinessContinuation.js': continuation, './aiSemanticTask.js': semantic, './aiFinancialCheck.js': financial,
+  });
+  const preview = load('legacyAiBusinessContract.mjs', ['validateAiPreview', 'validateAiPreviewCancellation'], {
+    '../../src/utils/aiBusinessContract.js': business,
+  });
+  return { ...business, ...preview };
 }
 
 const web = webContracts();

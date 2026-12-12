@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const mode = 'production', observations = [];
 
@@ -78,5 +78,5 @@ test.each(scenarios)('unsupported direction is still rejected for $datasetId', a
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

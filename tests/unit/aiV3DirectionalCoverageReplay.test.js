@@ -1,9 +1,9 @@
 // Real V3/preview orchestration; every provider and database response is offline.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const taskInput = messages => JSON.parse(messages.find(message => message.role === 'user' && message.content.startsWith('TASK_INPUT:\n'))
   .content.slice('TASK_INPUT:\n'.length));

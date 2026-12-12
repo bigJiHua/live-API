@@ -1,14 +1,14 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live DB forbidden'); }), getConnection: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw Error('Live SQL pool forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/config', () => ({ ...jest.requireActual('../../src/modules/ai/service/config'), turnTimeoutMs: jest.fn(() => 120000) }));
+jest.mock('../../src/modules/ai/service/core/config', () => ({ ...jest.requireActual('../../src/modules/ai/service/core/config'), turnTimeoutMs: jest.fn(() => 120000) }));
 const { EventEmitter } = require('events');
 const { fixture, id } = require('../fixtures/aiV3MemoryFixture');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
-const { createRequestGuard } = require('../../src/modules/ai/service/requestGuard');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+const { createRequestGuard } = require('../../src/modules/ai/service/core/requestGuard');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 const { createAiRouter } = require('../../src/modules/ai/api');
-const { turnTimeoutMs } = require('../../src/modules/ai/service/config');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { turnTimeoutMs } = require('../../src/modules/ai/service/core/config');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const owner = 'offline-memory-owner';
 const plain = content => ({ role: 'assistant', content });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -72,7 +72,7 @@ function stream(f) {
 beforeEach(() => { jest.useFakeTimers(); turnTimeoutMs.mockReturnValue(120000); });
 afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); });
 
-test('SSE headers and heartbeat start while sync preparation is pending; disconnect prevents provider admission', async () => {
+test('SSE headers and heartbeat start while sync preparation is pending; disconnect keeps the turn running to a durable terminal', async () => {
   const f = setup(), gate = deferred();
   const run = jest.spyOn(f.state.requestGuard, 'run');
   f.state.conversationSyncStore.begin.mockReturnValue(gate.promise);
@@ -83,11 +83,61 @@ test('SSE headers and heartbeat start while sync preparation is pending; disconn
   expect(res.frames[0]).toContain('"stage":"queued"');
   await jest.advanceTimersByTimeAsync(15000);
   expect(res.frames).toContain(': ping\n\n');
-  res.destroyed = true; res.emit('close'); await pending;
-  expect(run).not.toHaveBeenCalled(); expect(f.provider).not.toHaveBeenCalled();
-  expect(f.state.conversationSyncStore.begin.mock.calls[0][5].signal.aborted).toBe(true);
-  gate.resolve({ token: 'late-offline-token' }); await flush();
-  expect(f.state.conversationSyncStore.update).toHaveBeenCalledWith({ token: 'late-offline-token' }, 'failed', 'failed', expect.objectContaining({ code: 'AI_PREPARATION_CANCELLED' }));
+  res.destroyed = true; res.emit('close');
+  // PLAN_AI_BACKGROUND_TURNS A3：断流≠取消——准备与准入继续，轮次在后端跑完落终态；
+  // 运行期取消只走显式 cancel 端点。
+  expect(f.state.conversationSyncStore.begin.mock.calls[0][5].signal.aborted).toBe(false);
+  gate.resolve({ token: 'offline-token' }); await flush();
+  expect(run).toHaveBeenCalled(); expect(f.provider).toHaveBeenCalledTimes(1);
+  const framesAtDisconnect = res.frames.length;
+  await pending;
+  expect(res.frames.length).toBe(framesAtDisconnect); // 断流后不再写入任何帧
+  expect(await f.state.requestGuard.get(owner, f.input.requestId)).toMatchObject({ status: 'completed' });
+});
+
+test('explicit cancel aborts the in-flight turn to AI_REQUEST_CANCELLED; late provider output cannot complete it', async () => {
+  const f = setup(), providerGate = deferred();
+  f.provider.mockReturnValue(providerGate.promise);
+  const router = createAiRouter({ guard: (_, __, next) => next(), service: {}, business: {}, agent: f.service });
+  const handler = router.stack.find(layer => layer.route?.path === '/v3/chat/stream').route.stack[0].handle;
+  const cancelHandler = router.stack.find(layer => layer.route?.path === '/v3/turns/:requestId/cancel').route.stack[0].handle;
+  const res = new Response(), req = { body: { data: f.input }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res };
+  const pending = handler(req, res);
+  await flush();
+  expect(f.provider).toHaveBeenCalledTimes(1);
+  const cancelRes = new Response();
+  await cancelHandler({ body: {}, params: { requestId: f.input.requestId }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res: cancelRes }, cancelRes);
+  expect(cancelRes.jsonValue.data).toMatchObject({ contractVersion: 1, requestId: f.input.requestId, cancelAccepted: true });
+  providerGate.resolve(plain('迟到内容')); await jest.advanceTimersByTimeAsync(1100);
+  await pending;
+  const errorFrame = res.frames.find(value => value.includes('event: error'));
+  expect(JSON.parse(errorFrame.split('data: ')[1])).toMatchObject({ code: 'AI_REQUEST_CANCELLED', requestId: f.input.requestId });
+  expect(await f.state.requestGuard.get(owner, f.input.requestId)).toMatchObject({ status: 'failed', error: { code: 'AI_REQUEST_CANCELLED' } });
+  // 幂等：轮次已结算离册，重复取消不触碰回执。
+  const again = new Response();
+  await cancelHandler({ body: {}, params: { requestId: f.input.requestId }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res: again }, again);
+  expect(again.jsonValue.data).toMatchObject({ cancelAccepted: false });
+  expect(await f.state.requestGuard.get(owner, f.input.requestId)).toMatchObject({ status: 'failed', error: { code: 'AI_REQUEST_CANCELLED' } });
+});
+
+test('cancel is user-scoped: unknown ids and foreign owners are refused without touching the turn', async () => {
+  const f = setup(), providerGate = deferred();
+  f.provider.mockReturnValue(providerGate.promise);
+  const router = createAiRouter({ guard: (_, __, next) => next(), service: {}, business: {}, agent: f.service });
+  const handler = router.stack.find(layer => layer.route?.path === '/v3/chat/stream').route.stack[0].handle;
+  const cancelHandler = router.stack.find(layer => layer.route?.path === '/v3/turns/:requestId/cancel').route.stack[0].handle;
+  const res = new Response(), req = { body: { data: f.input }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res };
+  const pending = handler(req, res);
+  await flush();
+  const foreign = new Response();
+  await cancelHandler({ body: {}, params: { requestId: f.input.requestId }, userId: 'someone-else', aiStartedAt: Date.now(), aiTraceId: 'offline', res: foreign }, foreign);
+  expect(foreign.jsonValue.data).toMatchObject({ cancelAccepted: false });
+  const unknown = new Response();
+  await cancelHandler({ body: {}, params: { requestId: id() }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res: unknown }, unknown);
+  expect(unknown.jsonValue.data).toMatchObject({ cancelAccepted: false });
+  expect(f.state.conversationSyncStore.begin.mock.calls[0][5].signal.aborted).toBe(false);
+  providerGate.resolve(plain('正常完成')); await pending;
+  expect(await f.state.requestGuard.get(owner, f.input.requestId)).toMatchObject({ status: 'completed' });
 });
 
 test('hanging sync begin consumes the shared turn deadline and late completion cannot invoke a provider', async () => {
@@ -323,4 +373,281 @@ test.each(['AI_RETRY_INVALID', 'AI_RETRY_CONSUMED', 'AI_RETRY_UNAVAILABLE'])('re
   await expect(f.send({ retryOf: id() })).rejects.toMatchObject({ code });
   expect(saved.rows).toHaveLength(0); expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled(); expect(proof).not.toHaveBeenCalled();
   expect(f.provider).not.toHaveBeenCalled();
+});
+
+// ---- 追加181（PLAN_AI_LIVE_TURN_RESUME R2）：轮次活流重挂载 ----
+function routes(f, options = {}) {
+  const router = createAiRouter({ guard: (_, __, next) => next(), service: {}, business: {}, agent: f.service, ...options });
+  const pick = path => router.stack.find(layer => layer.route?.path === path).route.stack[0].handle;
+  return { router, streamHandler: pick('/v3/chat/stream'), resumeHandler: pick('/v3/turns/:requestId/stream'),
+    cancelHandler: pick('/v3/turns/:requestId/cancel') };
+}
+test('resume stream replays buffered frames with replay marker, follows the live tail and ends on the terminal frame', async () => {
+  const f = setup(), gate = deferred();
+  f.state.conversationSyncStore.begin.mockReturnValue(gate.promise);
+  const { streamHandler, resumeHandler: resume } = routes(f);
+  const res = new Response(), req = { body: { data: f.input }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res };
+  const pending = streamHandler(req, res);
+  await flush();
+  expect(res.frames[0]).toContain('"stage":"queued"');
+  const res2 = new Response();
+  const resumePending = resume({ params: { requestId: f.input.requestId }, userId: owner, aiStartedAt: Date.now(), res: res2 }, res2);
+  await flush();
+  expect(res2.headers['Content-Type']).toContain('text/event-stream');
+  expect(res2.frames[0]).toContain('"requestId"'); expect(res2.frames[0]).toContain('"message":"你好"');
+  const joined = res2.frames.join('');
+  expect(joined).toContain('"stage":"queued"'); expect(joined).toContain('"replay":true');
+  gate.resolve({ token: 'offline-token' }); await flush(); await pending;
+  const tail = res2.frames.join('');
+  expect(tail).toContain('event: done'); expect(tail).toContain('"status":200');
+  expect(res2.writableEnded).toBe(true);
+  await resumePending;
+});
+test('a finished turn replays its buffer and terminal frame immediately', async () => {
+  const f = setup();
+  const { streamHandler, resumeHandler: resume } = routes(f);
+  const res = new Response(), req = { body: { data: f.input }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res };
+  await streamHandler(req, res);
+  expect(res.writableEnded).toBe(true);
+  const res2 = new Response();
+  await resume({ params: { requestId: f.input.requestId }, userId: owner, aiStartedAt: Date.now(), res: res2 }, res2);
+  const joined = res2.frames.join('');
+  expect(joined).toContain('"finished":true');
+  expect(joined).toContain('event: done');
+  expect(res2.writableEnded).toBe(true);
+});
+test('resume is owner-bound and unknown turns are a structured 404, not a replay', async () => {
+  const f = setup(), gate = deferred();
+  f.state.conversationSyncStore.begin.mockReturnValue(gate.promise);
+  const { streamHandler, resumeHandler: resume } = routes(f);
+  const res = new Response(), req = { body: { data: f.input }, userId: owner, aiStartedAt: Date.now(), aiTraceId: 'offline', res };
+  const pending = streamHandler(req, res);
+  await flush();
+  const stranger = new Response();
+  await resume({ params: { requestId: f.input.requestId }, userId: 'someone-else', aiStartedAt: Date.now(), res: stranger }, stranger);
+  expect(stranger.statusCode).toBe(404);
+  expect(stranger.jsonValue.error).toMatchObject({ code: 'AI_TURN_NOT_LIVE' });
+  const unknown = new Response();
+  await resume({ params: { requestId: id() }, userId: owner, aiStartedAt: Date.now(), res: unknown }, unknown);
+  expect(unknown.statusCode).toBe(404);
+  expect(unknown.jsonValue.error).toMatchObject({ code: 'AI_TURN_NOT_LIVE' });
+  gate.resolve({ token: 'offline-token' }); await flush(); await pending;
+});
+
+const frames = res => res.frames.filter(text => text.startsWith('event: ')).map(text => ({
+  event: text.slice(7, text.indexOf('\n')), data: JSON.parse(text.split('data: ')[1]),
+}));
+const postReq = (f, res, input = f.input, userId = owner) => ({ body: { data: input }, userId,
+  aiStartedAt: Date.now(), aiTraceId: 'offline', res });
+const getReq = (f, res, query = {}, userId = owner) => ({ params: { requestId: f.input.requestId }, query, userId,
+  aiStartedAt: Date.now(), aiTraceId: 'offline', res });
+
+test('two subscribers on the same router receive live reasoning before provider completion; first POST disconnect resumes by stable sequence with one provider call', async () => {
+  const f = setup(), providerGate = deferred(); let delta;
+  f.input = { ...f.input, conversationId: undefined };
+  f.provider.mockImplementation(async (_config, _messages, _tools, _options, onDelta) => { delta = onDelta; return providerGate.promise; });
+  const r = routes(f), first = new Response(), pending = r.streamHandler(postReq(f, first), first);
+  await flush(); expect(f.provider).toHaveBeenCalledTimes(1);
+  const metadata = frames(first).find(frame => frame.event === 'turn').data;
+  expect(metadata).toMatchObject({ contractVersion: 1, requestId: f.input.requestId, conversationId: f.conversationId, message: f.input.message, finished: false });
+  const cursor = frames(first).filter(frame => frame.event !== 'turn').at(-1).data.streamSequence;
+  first.destroyed = true; first.emit('close'); const stoppedAt = first.frames.length;
+  const a = new Response(), b = new Response();
+  r.resumeHandler(getReq(f, a, { since: String(cursor) }), a); r.resumeHandler(getReq(f, b), b);
+  expect(frames(a)[0].data.conversationId).toBe(f.conversationId);
+  delta({ type: 'reasoning', text: '先整理输入。' }); await flush();
+  for (const res of [a, b]) {
+    const live = frames(res).find(frame => frame.event === 'reasoning_delta');
+    expect(live.data).toMatchObject({ round: 1, sequence: 1, mode: 'snapshot', text: '先整理输入。', provisional: true });
+    expect(live.data.streamSequence).toBeGreaterThan(cursor); expect(live.data.streamAt).toEqual(expect.any(Number));
+    expect(live.data.replay).toBeUndefined(); expect(res.writableEnded).toBe(false);
+  }
+  expect(frames(a).find(frame => frame.event === 'reasoning_delta').data).toEqual(frames(b).find(frame => frame.event === 'reasoning_delta').data);
+  expect(first.frames.length).toBe(stoppedAt); expect(f.state.conversationStore.append).not.toHaveBeenCalled();
+  const lastSeen = frames(a).filter(frame => frame.event !== 'turn').at(-1).data.streamSequence;
+  a.destroyed = true; a.emit('close');
+  await jest.advanceTimersByTimeAsync(130); delta({ type: 'reasoning', text: '再核对目标。' });
+  const c = new Response(); r.resumeHandler(getReq(f, c, { since: String(lastSeen) }), c);
+  const replay = frames(c).filter(frame => frame.event !== 'turn');
+  expect(replay.every(frame => frame.data.streamSequence > lastSeen && frame.data.replay === true)).toBe(true);
+  expect(replay.find(frame => frame.event === 'reasoning_delta').data.text).toBe('先整理输入。再核对目标。');
+  providerGate.resolve(plain('正常答复')); await pending;
+  for (const res of [b, c]) { expect(frames(res).at(-1)).toMatchObject({ event: 'done', data: { status: 200, data: { answer: '正常答复' } } }); expect(res.writableEnded).toBe(true); }
+  expect(f.provider).toHaveBeenCalledTimes(1);
+  const terminalCursor = frames(c).at(-1).data.streamSequence;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const replayDone = new Response(); r.resumeHandler(getReq(f, replayDone, { since: String(terminalCursor) }), replayDone);
+    expect(frames(replayDone).map(frame => frame.event)).toEqual(['turn']); expect(replayDone.writableEnded).toBe(true);
+    expect(frames(replayDone)[0].data).toMatchObject({ finished: true, lastSequence: terminalCursor });
+    // helper 可据此 settle，不追加重复终态 UI，也不安排下一次重连。
+    expect(frames(replayDone)[0].data.finished && frames(replayDone)[0].data.lastSequence <= terminalCursor).toBe(true);
+  }
+  expect(f.provider).toHaveBeenCalledTimes(1);
+});
+
+test('duplicate POST with conflicting input or replay cannot overwrite original metadata, cancel controller, or terminal frames', async () => {
+  const f = setup(), gate = deferred(); f.provider.mockReturnValue(gate.promise);
+  const r = routes(f), first = new Response(), pending = r.streamHandler(postReq(f, first), first);
+  const run = jest.spyOn(f.state.requestGuard, 'run'); await flush();
+  const follower = new Response(); r.resumeHandler(getReq(f, follower), follower);
+  const conflicting = new Response(); await r.streamHandler(postReq(f, conflicting, { ...f.input, message: '别的内容' }), conflicting);
+  expect(conflicting.jsonValue).toMatchObject({ status: 409, code: 'AI_REQUEST_BUSY' });
+  const duplicate = new Response(); await r.streamHandler(postReq(f, duplicate), duplicate);
+  expect(duplicate.jsonValue).toMatchObject({ status: 409, code: 'AI_REQUEST_BUSY' });
+  expect(run).toHaveBeenCalledTimes(1); expect(f.provider).toHaveBeenCalledTimes(1);
+  expect(frames(follower).some(frame => frame.event === 'error' || frame.event === 'done')).toBe(false);
+  expect(frames(follower).filter(frame => frame.event === 'turn').every(frame => frame.data.message === f.input.message)).toBe(true);
+  const cancel = new Response(); r.cancelHandler(getReq(f, cancel), cancel);
+  expect(cancel.jsonValue.data.cancelAccepted).toBe(true);
+  expect(f.state.conversationSyncStore.begin.mock.calls[0][5].signal.aborted).toBe(false); // preparation signal is already settled
+  gate.resolve(plain('迟到内容')); await jest.advanceTimersByTimeAsync(1100); await pending;
+  expect(frames(follower).at(-1).data.code).toBe('AI_REQUEST_CANCELLED'); expect(follower.writableEnded).toBe(true);
+  const again = new Response(); r.cancelHandler(getReq(f, again), again); expect(again.jsonValue.data.cancelAccepted).toBe(false);
+  const completedConflict = new Response(); await r.streamHandler(postReq(f, completedConflict, { ...f.input, message: '不同输入' }), completedConflict);
+  expect(frames(completedConflict).at(-1).data.code).toBe('AI_REQUEST_CONFLICT');
+  expect(run).toHaveBeenCalledTimes(2); expect(f.provider).toHaveBeenCalledTimes(1);
+  const original = new Response(); r.resumeHandler(getReq(f, original), original);
+  expect(frames(original).at(-1).data.code).toBe('AI_REQUEST_CANCELLED');
+});
+
+test('preparing duplicate POST immediately refuses without competing for admission; completed duplicate uses the real guard replay and does not replace retained live', async () => {
+  const f = setup(), prep = deferred(); f.state.conversationSyncStore.begin.mockReturnValueOnce(prep.promise);
+  const r = routes(f), first = new Response(), pending = r.streamHandler(postReq(f, first), first); await flush();
+  const duplicate = new Response(); await r.streamHandler(postReq(f, duplicate, { ...f.input, message: '新内容' }), duplicate);
+  expect(duplicate.jsonValue).toMatchObject({ status: 409, code: 'AI_REQUEST_BUSY', requestId: f.input.requestId });
+  expect(duplicate.jsonValue).not.toHaveProperty('notAdmitted'); expect(duplicate.jsonValue).not.toHaveProperty('conversationId');
+  expect(f.state.conversationSyncStore.begin).toHaveBeenCalledTimes(1); expect(f.state.requestGuard.fixtureExecutor).toBeDefined(); expect(f.provider).not.toHaveBeenCalled();
+  prep.resolve({ token: 'owned' }); await pending;
+  const saved = new Response(); r.resumeHandler(getReq(f, saved), saved); const original = frames(saved);
+  const replay = new Response(); await r.streamHandler(postReq(f, replay), replay);
+  expect(frames(replay).at(-1)).toMatchObject({ event: 'done', data: { status: 200, data: { answer: '你好，可以继续交流。' } } });
+  expect(f.provider).toHaveBeenCalledTimes(1);
+  const after = new Response(); r.resumeHandler(getReq(f, after), after); expect(frames(after)).toEqual(original);
+  const conflict = new Response(); await r.streamHandler(postReq(f, conflict, { ...f.input, message: '不同输入' }), conflict);
+  expect(frames(conflict).at(-1).data.code).toBe('AI_REQUEST_CONFLICT'); expect(f.provider).toHaveBeenCalledTimes(1);
+});
+
+test('same UUID under two owners has independent live content and cancellation on the same router', async () => {
+  const f = setup(), other = fixture([plain('另一个回答')], { userId: 'other-owner', memoryStore: { list: jest.fn(async () => ({ files: [], warnings: [] })) } });
+  other.state.requestGuard = createMemoryRequestGuard();
+  other.state.conversationSyncStore = { begin: jest.fn(async () => ({ token: 'other-token' })), update: jest.fn(async () => {}) };
+  const gateA = deferred(), gateB = deferred(); f.provider.mockReturnValue(gateA.promise); other.provider.mockReturnValue(gateB.promise);
+  const chat = jest.fn((userId, ...args) => (userId === owner ? f.service : other.service).chat(userId, ...args));
+  const r = routes({ service: { chat } }), a = new Response(), b = new Response();
+  const pendingA = r.streamHandler(postReq(f, a), a);
+  const otherInput = { ...f.input, conversationId: other.conversationId, message: '另一账号原话' };
+  const pendingB = r.streamHandler(postReq(f, b, otherInput, 'other-owner'), b); await flush();
+  const viewA = new Response(), viewB = new Response(); r.resumeHandler(getReq(f, viewA), viewA); r.resumeHandler(getReq(f, viewB, {}, 'other-owner'), viewB);
+  expect(frames(viewA)[0].data).toMatchObject({ conversationId: f.conversationId, message: '你好' });
+  expect(frames(viewB)[0].data).toMatchObject({ conversationId: other.conversationId, message: '另一账号原话' });
+  const stranger = new Response(); r.resumeHandler(getReq(f, stranger, {}, 'stranger'), stranger); expect(stranger.statusCode).toBe(404);
+  const cancel = new Response(); r.cancelHandler(getReq(f, cancel), cancel); expect(cancel.jsonValue.data.cancelAccepted).toBe(true);
+  gateA.resolve(plain('迟到')); gateB.resolve(plain('另一个回答')); await jest.advanceTimersByTimeAsync(1100); await Promise.all([pendingA, pendingB]);
+  expect(frames(viewA).at(-1).data.code).toBe('AI_REQUEST_CANCELLED'); expect(frames(viewB).at(-1).data).toMatchObject({ status: 200, data: { answer: '另一个回答' } });
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(other.provider).toHaveBeenCalledTimes(1);
+  expect(viewA.frames.join('')).not.toContain('另一个回答'); expect(viewB.frames.join('')).not.toContain('AI_REQUEST_CANCELLED');
+});
+
+test('router recovery after 300+ activity frames retains latest reasoning per round and original sequence/time including terminal', async () => {
+  const gate = deferred(); let emit;
+  const chat = jest.fn(async (_owner, input, send) => { emit = send; send('turn', { requestId: input.requestId, conversationId: 'owned' }); return gate.promise; });
+  const f = { service: { chat }, input: { requestId: id(), message: '原话' } }, r = routes(f), first = new Response();
+  const pending = r.streamHandler(postReq(f, first), first);
+  emit('reasoning_status', { round: 1, state: 'working', elapsedMs: 50 });
+  emit('reasoning_delta', { round: 1, sequence: 1, mode: 'snapshot', text: '早期' });
+  for (let i = 0; i < 350; i++) emit('status', { stage: 'running', i });
+  emit('reasoning_delta', { round: 1, sequence: 2, mode: 'snapshot', text: '最新快照' });
+  emit('reasoning_delta', { round: 2, sequence: 1, mode: 'snapshot', text: '下一轮' });
+  const latest = frames(first).findLast(frame => frame.event === 'reasoning_delta' && frame.data.round === 1);
+  first.destroyed = true; first.emit('close'); const resumed = new Response(); r.resumeHandler(getReq(f, resumed), resumed);
+  const replay = frames(resumed).filter(frame => frame.event !== 'turn');
+  expect(replay.filter(frame => frame.event === 'status')).toHaveLength(300);
+  expect(replay.filter(frame => frame.event === 'reasoning_delta').map(frame => frame.data.text)).toEqual(['最新快照', '下一轮']);
+  expect(replay.find(frame => frame.event === 'reasoning_delta' && frame.data.round === 1).data).toEqual({ ...latest.data, replay: true });
+  expect(replay.map(frame => frame.data.streamSequence)).toEqual([...replay.map(frame => frame.data.streamSequence)].sort((a, b) => a - b));
+  gate.resolve({ answer: '结果' }); await pending;
+  const terminal = frames(resumed).at(-1); expect(terminal.data).toMatchObject({ status: 200, data: { answer: '结果' }, streamSequence: 355 });
+  const completed = new Response(); r.resumeHandler(getReq(f, completed, { since: String(terminal.data.streamSequence - 1) }), completed);
+  expect(frames(completed).map(frame => frame.event)).toEqual(['turn', 'done']);
+  expect(frames(completed).at(-1).data).toEqual({ ...terminal.data, replay: true }); expect(completed.writableEnded).toBe(true); expect(chat).toHaveBeenCalledTimes(1);
+});
+
+test('GET sends ping, rotates at 60s without cancelling execution, and close/error/backpressure remove transport listeners and timers', async () => {
+  const f = setup(), gate = deferred(); f.provider.mockReturnValue(gate.promise);
+  // 本文件内存 executor 不实现续租 SQL；测试长连接轮换时明确延长本地租约。
+  f.state.requestGuard = createRequestGuard({ executor: f.state.requestGuard.fixtureExecutor, leaseMs: 180000, heartbeatMs: 0 });
+  const r = routes(f), first = new Response(), pending = r.streamHandler(postReq(f, first), first); await flush();
+  const baseline = jest.getTimerCount(), rotating = new Response(); r.resumeHandler(getReq(f, rotating), rotating);
+  expect(jest.getTimerCount()).toBe(baseline + 2);
+  await jest.advanceTimersByTimeAsync(15000); expect(rotating.frames).toContain(': ping\n\n');
+  await jest.advanceTimersByTimeAsync(45000); expect(rotating.writableEnded).toBe(true); expect(jest.getTimerCount()).toBe(baseline);
+  expect(rotating.listenerCount('close')).toBe(0); expect(rotating.listenerCount('error')).toBe(0);
+  const stopped = rotating.frames.length;
+  for (const mode of ['close', 'error', 'backpressure', 'throw']) {
+    const res = new Response();
+    if (mode === 'backpressure') res.write = text => { res.frames.push(text); return false; };
+    if (mode === 'throw') res.write = () => { throw Error('closed socket'); };
+    r.resumeHandler(getReq(f, res), res);
+    if (mode === 'close') { res.destroyed = true; res.emit('close'); }
+    if (mode === 'error') res.emit('error', Error('socket error'));
+    expect(res.listenerCount('close')).toBe(0); expect(res.listenerCount('error')).toBe(0); expect(jest.getTimerCount()).toBe(baseline);
+    if (mode !== 'close') expect(res.writableEnded).toBe(true);
+  }
+  const finalView = new Response(); r.resumeHandler(getReq(f, finalView), finalView);
+  gate.resolve(plain('正常完成')); await pending;
+  expect(rotating.frames.length).toBe(stopped); expect(finalView.writableEnded).toBe(true);
+  expect(finalView.listenerCount('close')).toBe(0); expect(finalView.listenerCount('error')).toBe(0); expect(jest.getTimerCount()).toBe(0);
+  expect(await f.state.requestGuard.get(owner, f.input.requestId)).toMatchObject({ status: 'completed' });
+});
+
+test.each(['-1', '1.5', 'NaN', '', '1e3', '9007199254740992', ['0'], { since: '0' }])('GET rejects invalid since without attaching: %j', async since => {
+  const f = setup(), r = routes(f), res = new Response();
+  r.resumeHandler(getReq(f, res, { since }), res);
+  expect(res.statusCode).toBe(400); expect(res.jsonValue.error.code).toBe('AI_TURN_CURSOR_INVALID'); expect(res.frames).toEqual([]);
+});
+
+test('unowned input conversationId never appears in GET metadata; default and no-sync open publish reliable conversationId', async () => {
+  const f = setup(), gate = deferred(), unownedConversation = id(); f.state.conversationSyncStore.begin.mockReturnValue(gate.promise);
+  const r = routes(f), first = new Response(), pending = r.streamHandler(postReq(f, first, { ...f.input, conversationId: unownedConversation }), first);
+  await flush(); const observer = new Response(); r.resumeHandler(getReq(f, observer), observer);
+  expect(frames(observer)[0].data.conversationId).toBeNull(); expect(observer.frames.join('')).not.toContain(unownedConversation);
+  gate.resolve({ token: 'owned-token' }); await pending; // mocked begin is the ownership authority in this test
+  const rejected = setup(); rejected.state.conversationSyncStore.begin.mockRejectedValue(new AiError('会话不存在', 404, 'AI_CONVERSATION_EXPIRED'));
+  const rr = routes(rejected), badPost = new Response(); await rr.streamHandler(postReq(rejected, badPost, { ...rejected.input, conversationId: unownedConversation }), badPost);
+  const badResume = new Response(); rr.resumeHandler(getReq(rejected, badResume), badResume);
+  expect(frames(badResume)[0].data.conversationId).toBeNull(); expect(badResume.frames.join('')).not.toContain(unownedConversation);
+  expect(rejected.provider).not.toHaveBeenCalled(); expect(frames(badResume).at(-1).data.code).toBe('AI_CONVERSATION_EXPIRED');
+  const noSync = setup(), providerGate = deferred(); noSync.state.conversationSyncStore = null; noSync.provider.mockReturnValue(providerGate.promise);
+  noSync.input.conversationId = undefined;
+  const r2 = routes(noSync), res = new Response(), pending2 = r2.streamHandler(postReq(noSync, res), res); await flush();
+  expect(frames(res).find(frame => frame.event === 'turn').data.conversationId).toBe(noSync.conversationId);
+  const attached = new Response(); r2.resumeHandler(getReq(noSync, attached), attached); expect(frames(attached)[0].data.conversationId).toBe(noSync.conversationId);
+  providerGate.resolve(plain('正常完成')); await pending2;
+});
+
+test('router attach TTL starts at terminal completion, preserves long-running turns beyond TTL and emits one terminal before immediate end', async () => {
+  const f = setup(), gate = deferred(); f.provider.mockReturnValue(gate.promise);
+  const r = routes(f, { liveTurnOptions: { ttlMs: 50 } }), first = new Response(), pending = r.streamHandler(postReq(f, first), first); await flush();
+  await jest.advanceTimersByTimeAsync(1000);
+  const stillRunning = new Response(); r.resumeHandler(getReq(f, stillRunning), stillRunning); expect(stillRunning.headers['Content-Type']).toContain('text/event-stream');
+  gate.resolve(plain('完成')); await pending;
+  const postTerminal = frames(first).at(-1), terminal = frames(stillRunning).at(-1);
+  expect(terminal).toEqual(postTerminal); expect(terminal.event).toBe('done'); expect(stillRunning.writableEnded).toBe(true);
+  await jest.advanceTimersByTimeAsync(49); const retained = new Response(); r.resumeHandler(getReq(f, retained), retained);
+  expect(frames(retained).at(-1).data).toEqual({ ...terminal.data, replay: true }); expect(retained.writableEnded).toBe(true);
+  await jest.advanceTimersByTimeAsync(1); const expired = new Response(); r.resumeHandler(getReq(f, expired), expired);
+  expect(expired.statusCode).toBe(404); expect(expired.frames).toEqual([]); expect(expired.jsonValue.error.code).toBe('AI_TURN_NOT_LIVE');
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(jest.getTimerCount()).toBe(0);
+});
+
+test('POST backpressure closes only the connection; later GET still receives reasoning and terminal without a second provider', async () => {
+  const f = setup(), gate = deferred(); let delta;
+  f.provider.mockImplementation(async (_config, _messages, _tools, _options, onDelta) => { delta = onDelta; return gate.promise; });
+  const r = routes(f), first = new Response(); first.write = text => { first.frames.push(text); return false; };
+  const pending = r.streamHandler(postReq(f, first), first); await flush(); expect(first.writableEnded).toBe(true);
+  expect(first.listenerCount('close')).toBe(0); expect(first.listenerCount('error')).toBe(0);
+  const observer = new Response(); r.resumeHandler(getReq(f, observer), observer);
+  delta({ type: 'reasoning', text: '正在继续。' }); expect(frames(observer).find(frame => frame.event === 'reasoning_delta').data.text).toBe('正在继续。');
+  gate.resolve(plain('正常完成')); await pending; expect(frames(observer).at(-1).event).toBe('done'); expect(observer.writableEnded).toBe(true);
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(jest.getTimerCount()).toBe(0);
 });

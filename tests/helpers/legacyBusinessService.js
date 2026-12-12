@@ -1,22 +1,22 @@
 // Archived V2 snapshot orchestration for explicit historical regression tests.
 // Never import from production. Shared session/proposal methods delegate to
 // the production service so their regression coverage remains current.
-const { createBusinessService } = require('../../src/modules/ai/service/businessService');
+const { createBusinessService } = require('../../src/modules/ai/service/business/businessService');
 if (process.env.NODE_ENV !== 'test') throw new Error('Archived V2 orchestration is available only to isolated tests');
 const crypto = require('crypto');
 const Joi = require('joi');
 const db = require('../../src/common/config/db');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { validate, todayShanghai } = require('../../src/modules/ai/service/validation');
-const { DOMAINS } = require('../../src/modules/ai/service/businessRead');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { createBusinessProposalStore } = require('../../src/modules/ai/service/businessProposals');
-const { assertProposalIntent, validateFundEvidence, explicitAmount } = require('../../src/modules/ai/service/businessIntent');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { validate, todayShanghai } = require('../../src/modules/ai/service/business/validation');
+const { DOMAINS } = require('../../src/modules/ai/service/business/businessRead');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { createBusinessProposalStore } = require('../../src/modules/ai/service/business/businessProposals');
+const { assertProposalIntent, validateFundEvidence, explicitAmount } = require('../../src/modules/ai/service/business/businessIntent');
 const { deriveBusinessScope } = require('./legacyBusinessScope');
-const { parseTransactionInput, parseTransactionInputs, normalizeTransactionAmount } = require('../../src/modules/ai/service/transactionInput');
-const { createDataGrantStore } = require('../../src/modules/ai/service/dataGrant');
-const { createCallLogStore } = require('../../src/modules/ai/service/callLog');
-const { isSourceLessSupplement } = require('../../src/modules/ai/service/transactionContinuation');
+const { parseTransactionInput, parseTransactionInputs, normalizeTransactionAmount } = require('../../src/modules/ai/service/business/transactionInput');
+const { createDataGrantStore } = require('../../src/modules/ai/service/business/dataGrant');
+const { createCallLogStore } = require('../../src/modules/ai/service/core/callLog');
+const { isSourceLessSupplement } = require('../../src/modules/ai/service/business/transactionContinuation');
 const unavailableProvider = async () => { throw new Error('Legacy fixture requires an explicit isolated provider'); };
 
 const uuid = Joi.string().guid({ version: 'uuidv4' });

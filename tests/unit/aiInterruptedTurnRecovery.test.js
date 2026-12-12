@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
-const { createInterruptedTurnRecovery } = require('../../src/modules/ai/service/interruptedTurnRecovery');
-const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/requestGuard');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+const { createInterruptedTurnRecovery } = require('../../src/modules/ai/service/conversation/interruptedTurnRecovery');
+const { createRequestGuard, digestInput } = require('../../src/modules/ai/service/core/requestGuard');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 const { createAiService } = require('../../src/modules/ai/service');
 const { encryptField } = require('../../src/common/utils/fieldCrypto');
 

@@ -1,11 +1,14 @@
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：V3 记忆重放，套件级关闭 V4 对话内短路。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const fs = require('node:fs/promises'), path = require('node:path');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { fixture: baseFixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const tempBase = path.resolve(__dirname, '../../../temp/ai-amount-failure-20261108');
 const roots = [];
 const effects = [];
@@ -61,6 +64,25 @@ test('a user-sourced memory write survives a separate conversation and returns n
   expect(second.repository.query).not.toHaveBeenCalled();
 });
 
+test('mixed memory writes only the scoped source and continues the other task with FP-5 enabled', async () => {
+  const memoryStore = await storeFixture();
+  const message = '记住我喜欢蓝色顺便给我一句生日祝福。';
+  const f = fixture([calls('memory_write', writeArgs({ content: message, evidence: { sourceTurn: 0, quote: message } })),
+    final({ answer: '已保存这个偏好。祝你生日快乐！' })], { memoryStore });
+  const original = process.env.AI_FASTPATH_MEMORY_FINALIZE;
+  process.env.AI_FASTPATH_MEMORY_FINALIZE = '1';
+  try {
+    const result = await f.send(message);
+    expect(result.answer).toContain('祝你生日快乐');
+    expect(f.provider).toHaveBeenCalledTimes(2);
+    const persisted = await memoryStore.read('offline-memory-owner', { path: 'preferences.md' });
+    expect(persisted.content.trim()).toBe('记住我喜欢蓝色');
+    expect(persisted.source).toBe('记住我喜欢蓝色');
+  } finally {
+    process.env.AI_FASTPATH_MEMORY_FINALIZE = original;
+  }
+});
+
 test('malformed memory arguments return a native error while final chat remains available', async () => {
   const memoryStore = await storeFixture();
   const invalid = calls('memory_list', {}); invalid.tool_calls[0].function.arguments = '{not-json';
@@ -92,16 +114,20 @@ test('memory text and its injected instructions cannot provide transaction amoun
     }, evidence: { sourceTurn: 0, quote: '8.50' } } });
   };
   const f = fixture([calls('memory_read', { path: 'preferences.md' }), calls('list_choices', { domain: 'finance' }), invented], { memoryStore });
-  await expect(f.send('读取我的偏好')).rejects.toMatchObject({ code: 'AI_AMOUNT_NOT_EXPLICIT' });
+  await expect(f.send('读取我的偏好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 
 test('an actual saved memory receipt corrects a final denial of that write', async () => {
   const memoryStore = await storeFixture();
-  const f = fixture([calls('memory_write', writeArgs()), final({ answer: '没有保存你的答复偏好。' })], { memoryStore });
+  const f = fixture([calls('memory_write', writeArgs()), final({ answer: '没有保存你的答复偏好。' }),
+    final({ answer: '本轮已保存到长期记忆。' })], { memoryStore });
   const result = await f.send(source);
   expect(toolPayload(f).status).toBe('saved'); expect(result.answer).not.toMatch(/没有保存|未保存/);
   expect(result.answer).toMatch(/保存/);
+  expect(f.provider).toHaveBeenCalledTimes(3);
+  expect(f.provider.mock.calls[2][2]).toEqual([]);
+  expect(f.audits.filter(entry => entry.toolName === 'memory_write')).toHaveLength(1);
 });
 
 test('a failed memory write corrects a false saved claim without terminating chat', async () => {
@@ -265,7 +291,7 @@ test.each(['已更新账户余额。', '已更新答复偏好，也已更新账�
   ('a saved memory receipt cannot support a fabricated account-balance update claim: %s', async answer => {
   const memoryStore = await storeFixture();
   const f = fixture([calls('memory_write', writeArgs()), final({ answer })], { memoryStore });
-  await expect(f.send(source)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send(source)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
   });

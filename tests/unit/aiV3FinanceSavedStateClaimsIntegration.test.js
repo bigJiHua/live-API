@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Real DB forbidden'); }), getConnection: jest.fn(() => { throw Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
-const { fixture, calls, final } = require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Paid provider forbidden'); }) }));
+const { fixture: baseFixture, calls, final } = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const capture = require('../fixtures/aiFinanceSavedStateFixture.json');
 function setup(answer, { omitSummary = false } = {}) {
   const f = fixture([calls('query_data', { datasetId: 'finance-daily', startDate: '2026-06-01', endDate: '2026-06-30', direction: 'both', sort: 'dateDesc', limit: 1 }), final({ ...capture.output, answer })],
@@ -30,23 +31,23 @@ test('actual V3 service retains paid F04 range, counts, summary, row and same sa
   const saved = f.state.conversationStore.append.mock.calls[0][2];
   expect(saved.answer).toBe(result.answer); expect(saved.business.datasets).toEqual(result.datasets);
   expect(f.state.requestGuard.saveV3Recovery.mock.calls[0][3]).toEqual(result);
-  expect(f.repository.query).toHaveBeenCalledTimes(1); expect(f.provider).toHaveBeenCalledTimes(2);
+  expect(f.repository.query).toHaveBeenCalledTimes(1); expect(f.provider).toHaveBeenCalledTimes(2 + f.audits.filter(entry => entry.phase === "output-recovery").length);
   const approved = f.provider.mock.calls[1][1].filter(item => item.role === 'tool').map(item => JSON.parse(item.content)).find(item => item.datasets?.length);
   expect(approved.datasets[0].rows).toEqual(result.datasets[0].rows); expect(approved.datasets[0].summary).toEqual(result.datasets[0].summary);
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled(); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test.each(['我已经完成入账。', '已为你完成入账。'])('actual V3 service still rejects current/agent execution without receipt: %s', async claim => {
   const f = setup(capture.output.answer + '\n' + claim);
-  await expect(f.send(capture.message)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send(capture.message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
   expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 test('actual service keeps an unproved historical predicate subject to the execution guard', async () => {
   const f = setup(capture.output.answer, { omitSummary: true });
-  await expect(f.send(capture.message)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(f.send(capture.message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
 });
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

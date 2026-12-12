@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }) }));
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const start = Date.parse('2026-11-07T02:00:00Z');
 const input = id => ({ lane: 'v3-chat', requestId: id, maxProviderCalls: 5, input: { message: '合成验收' } });
 
@@ -51,12 +51,51 @@ test('V3 transaction recovery prevents model replay after uncertain receipt comp
 
 test('forged recovery counts and oversized provider budgets are rejected', async () => {
   const guard = createMemoryRequestGuard({ clock: () => start });
-  await expect(guard.run('synthetic-owner', { ...input('too-many'), maxProviderCalls: 6 }, async () => null))
+  await expect(guard.run('synthetic-owner', { ...input('too-many'), maxProviderCalls: 21 }, async () => null))
     .rejects.toMatchObject({ code: 'AI_REQUEST_INVALID' });
   await expect(guard.saveV3Recovery(guard.fixtureExecutor, 'synthetic-owner', 'forged', {
     contractVersion: 3, answer: '核对', conversationId: 'synthetic',
     request: { requestId: 'forged', providerCalls: 0, maxProviderCalls: 5 },
   })).rejects.toMatchObject({ code: 'AI_RECEIPT_UNAVAILABLE' });
+});
+
+test.each([1, 6, 20])('dynamic %s-call recovery commits atomically and replays despite changed request settings', async maximum => {
+  const guard = createMemoryRequestGuard({ clock: () => start }), provider = jest.fn(async () => null);
+  const attempt = { ...input('dynamic-recovery'), maxProviderCalls: maximum, maxToolCalls: 50 };
+  const result = { contractVersion: 3, answer: '核对草稿', conversationId: 'synthetic-conversation', toolTrace: [],
+    request: { requestId: attempt.requestId, providerCalls: 1, maxProviderCalls: maximum, maxToolCalls: 50, toolCalls: 2 } };
+  const work = jest.fn(async budget => {
+    await budget.invoke(provider);
+    const conn = await guard.fixtureExecutor.getConnection();
+    try { await conn.beginTransaction(); await guard.saveV3Recovery(conn, 'synthetic-owner', attempt.requestId, result); await conn.commit(); }
+    finally { conn.release(); }
+    throw Error('Lost completion acknowledgement');
+  });
+  await expect(guard.run('synthetic-owner', attempt, work)).rejects.toMatchObject({ code: 'AI_REQUEST_FAILED' });
+  expect(await guard.get('synthetic-owner', attempt.requestId)).toMatchObject({ status: 'completed', recoveredFromV3Transaction: true, result });
+  await expect(guard.run('synthetic-owner', { ...attempt, maxProviderCalls: 1, maxToolCalls: 1 }, work)).resolves.toEqual(result);
+  expect(work).toHaveBeenCalledTimes(1); expect(provider).toHaveBeenCalledTimes(1);
+});
+
+test('a rolled-back dynamic recovery cannot revive a failed request or permit another paid call', async () => {
+  const guard = createMemoryRequestGuard({ clock: () => start }), provider = jest.fn(async () => null);
+  const attempt = { ...input('rolled-back-recovery'), maxProviderCalls: 7, maxToolCalls: 13 };
+  const work = jest.fn(async budget => {
+    await budget.invoke(provider);
+    const conn = await guard.fixtureExecutor.getConnection();
+    try {
+      await conn.beginTransaction();
+      await guard.saveV3Recovery(conn, 'synthetic-owner', attempt.requestId, {
+        contractVersion: 3, answer: '核对', conversationId: 'synthetic-conversation', toolTrace: [],
+        request: { requestId: attempt.requestId, providerCalls: 1, maxProviderCalls: 7, maxToolCalls: 13, toolCalls: 0 } });
+      await conn.rollback();
+    } finally { conn.release(); }
+    throw Error('Atomic result transaction rolled back');
+  });
+  await expect(guard.run('synthetic-owner', attempt, work)).rejects.toMatchObject({ code: 'AI_REQUEST_FAILED' });
+  expect(await guard.get('synthetic-owner', attempt.requestId)).toMatchObject({ status: 'failed', providerCalls: 1, maxProviderCalls: 7 });
+  await expect(guard.run('synthetic-owner', attempt, work)).rejects.toMatchObject({ status: 409 });
+  expect(work).toHaveBeenCalledTimes(1); expect(provider).toHaveBeenCalledTimes(1);
 });
 
 test('claim mismatches retain a friendly terminal receipt without replaying paid calls', async () => {

@@ -1,19 +1,21 @@
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：V3 推理质量重放，套件级关闭 V4 对话内短路。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
 // Replay approved, sanitized existing outputs through the real service pipeline.
 // Both provider transport and the public DB fail closed; every read is a fixture.
 jest.mock('../../src/common/config/db', () => ({
   execute: jest.fn(() => { throw new Error('Public DB forbidden in quality replay'); }),
   getConnection: jest.fn(() => { throw new Error('Public DB forbidden in quality replay'); }),
 }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden in quality replay'); }),
 }));
 
 const crypto = require('crypto');
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { buildPendingTransactionContext } = require('../../src/modules/ai/service/pendingTransactions');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { buildPendingTransactionContext } = require('../../src/modules/ai/service/business/pendingTransactions');
 const recorded = require('../fixtures/aiV3ReasoningQuality.json');
 const id = () => crypto.randomUUID();
 const date = '2026-11-08';
@@ -114,7 +116,7 @@ function fixture(responses) {
     datasets: [] };
   const repository = { query: jest.fn(async (_, scope) => ({ ...raw, scope })) };
   const provider = jest.fn(async (...args) => {
-    const response = scripted[provider.mock.calls.length - 1];
+    const response = scripted[provider.mock.calls.length - 1] ?? scripted.at(-1);
     if (!response) throw new Error('Unscripted provider round in offline replay');
     return typeof response === 'function' ? response(...args) : structuredClone(response);
   });
@@ -158,7 +160,14 @@ test('real card-count correction preserves the requested pie and its complete tw
     expect(feedback.issues).toContainEqual({ path: 'datasetId', rule: 'dataset.intent.required', allowedValues: ['card-counts'] });
     expect(f.repository.query).not.toHaveBeenCalled();
     return calls('query_data', { datasetId: 'card-counts' });
-  }, final(recorded.output)]);
+  }, final(recorded.output), final(recorded.output), (_, messages, tools) => {
+    expect(tools).toEqual([]);
+    const feedback = messages.filter(message => message.role === 'system').flatMap(message => {
+      try { return [JSON.parse(message.content)]; } catch { return []; }
+    }).findLast(value => value.recovery === 'AI_REVISE');
+    expect(feedback).toMatchObject({ code: 'AI_QUERY_CLAIM_MISMATCH', remainingCalls: 1 });
+    return final({ ...recorded.output, answer: '按本人未删除卡片统计：信用卡20张、借记卡59张，合计79张。数量占比：借记卡74.7%，信用卡25.3%。请查看对应饼图。' });
+  }]);
   const priorId = id();
   f.history.push({ role: 'user', content: recorded.priorMessage, turnId: priorId, sourceDate: date },
     { role: 'assistant', content: recorded.priorAnswer, turnId: priorId });
@@ -211,6 +220,7 @@ test('a provider returning one of three pending transactions cannot clear or per
       fields: { direction: 0, amount, currency: 'CNY', transDate: date, payMethod: '银行卡', remark: quote },
       evidence: { sourceTurn: 0, quote }, missingFields: ['账户'] })) });
   const result = await f.send('农业银行 7476');
+  expect(result.pendingTask.items.map(item => item.fields.amount)).toEqual(['8.50', '20.40', '123.60']);
   expect(result.draft).toBeUndefined();
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
@@ -252,17 +262,19 @@ test('proposal:null with a normal missing-account clarification preserves valida
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
   expect(f.state.pendingContext).toMatchObject({ status: 'awaiting_input', sources: [{ text: original, sourceDate: date }],
-    items: [{ fields: { amount: '8.50', transDate: date }, missingFields: ['账户'], evidence: { sourceTurn: 0, quote: '8.5' } }] });
+    items: [{ fields: { amount: '8.50', transDate: date }, missingFields: ['账户'], evidence: { sourceTurn: 0, quote: original } }] });
 });
 
-test('a fabricated amount in a non-executing clarification still fails the original amount evidence gate', async () => {
+test('a fabricated amount cannot survive on a non-executing clarification card', async () => {
   const f = fixture([calls('list_choices', { domain: 'finance' }), (_, messages) => {
     const output = JSON.parse(transaction(messages, { amount: '85.00' }).content);
     output.proposal.fields.accountRef = null;
     return final({ answer: '请补充支付账户。', proposal: null, clarification: { items: [output.proposal] } });
   }]);
-  await expect(f.send('今天午餐花了8.5元')).rejects.toMatchObject({ code: 'AI_AMOUNT_NOT_EXPLICIT' });
-  expect(f.state.pendingContext).toBeUndefined();
+  const result = await f.send('今天午餐花了8.5元');
+  expect(result.pendingTask.items[0]).toMatchObject({ fields: { amount: null }, missingFields: ['金额', '账户'] });
+  expect(result.draft).toBeUndefined();
+  expect(f.state.pendingContext.items[0].fields.amount).toBeNull();
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
@@ -284,10 +296,11 @@ test.each([['农业银行 7476', false], ['农业银行 6838', true]])
     expect(input.taskContext).toMatchObject({ mode: 'pending-supplement' });
     expect(input.pendingTransactions.items[0].evidence).toMatchObject({ sourceTurn: 0, quote: '8.5' });
     if (accepted) {
-      expect(result.draft).toMatchObject({ amount: '8.50', transDate: date, accountId: 'fixture-ag-credit', status: 'pending' });
-      expect(f.legacy.prepareTransactionProposal).toHaveBeenCalledTimes(1);
-      expect(f.legacy.persistTransactionBatch).toHaveBeenCalledTimes(1);
-      expect(f.state.pendingContext.status).toBe('cleared');
+      expect(result.pendingTask).toMatchObject({ status: 'awaiting_confirmation',
+        items: [{ fields: { amount: '8.50', transDate: date }, missingFields: ['续接确认'] }] });
+      expect(result.draft).toBeUndefined();
+      expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+      expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
     } else {
       expect(result.draft).toBeUndefined();
       expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
@@ -318,10 +331,11 @@ test('a spoken bank-name correction continues a pending missing-account transact
     items: [{ fields: { amount: '8300', direction: 1 }, missingFields: ['账户'] }] });
   const second = await f.send('招商银行 说错了');
   expect(taskInput(f.provider.mock.calls[3][1]).taskContext).toMatchObject({ mode: 'pending-supplement', subject: 'finance' });
-  expect(second.draft).toMatchObject({ amount: '8300', direction: 1, accountId: 'fixture-cmb-credit', status: 'pending' });
-  expect(f.legacy.prepareTransactionProposal).toHaveBeenCalledTimes(1);
-  expect(f.legacy.persistTransactionBatch).toHaveBeenCalledTimes(1);
-  expect(f.state.pendingContext.status).toBe('cleared');
+  expect(second.pendingTask).toMatchObject({ status: 'awaiting_confirmation',
+    items: [{ fields: { amount: '8300', direction: 1 }, missingFields: ['续接确认'] }] });
+  expect(second.draft).toBeUndefined();
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 
 test('a spoken bank-name correction keeps the pending batch awaiting input when the bank alone is ambiguous', async () => {
@@ -356,6 +370,8 @@ test('a global correction without an account word stays outside the pending supp
     now: now().getTime(), userTurns: ['今天午餐花了8.5元'], userTurnDates: [date], userTurnIds: [sourceId],
     transactions: [{ fields: { direction: 0, amount: '8.50', currency: 'CNY', transDate: date,
       payMethod: '银行卡', remark: '午餐' }, evidence: { sourceTurn: 0, quote: '8.5' }, missingFields: ['账户'] }] });
-  await expect(f.send('这笔记错了')).rejects.toMatchObject({ code: 'AI_ACTION_NOT_ALLOWED' });
+  await expect(f.send('这笔记错了')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
+  expect(f.state.pendingContext.taskId).toBe(sourceId);
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(taskInput(f.provider.mock.calls[0][1]).taskContext.mode).not.toBe('pending-supplement');
 });

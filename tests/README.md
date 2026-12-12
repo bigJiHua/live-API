@@ -19,6 +19,8 @@ tests/
 
 ## 运行测试
 
+2026-11-14 `agent.md` 约束：测试文件、截图及临时数据禁止 C 盘。三个 Jest 配置在启动加载时复用 `helpers/testPaths.js`，设置 TEMP/TMP/TMPDIR 到工作区 `temp/api-tools-oneoff/test-runtime/api/temp`，转换缓存到同目录的 `jest-cache`；测试清理仅限自己的唯一前缀目录。`--no-cache` 不等于禁止写转换缓存，不能用它代替 D 盘路径配置。真库 memory/personalization root 也注入隔离测试目录，不读写开发默认 data。单独启动自写脚本仍须先设置 D 盘临时环境；日志与验收证据遵循根 `agent.md`。
+
 ```bash
 # 运行所有测试
 npm test

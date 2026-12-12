@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {fixture,calls,final}=require('./fixtures/aiV3SourceCurrencyFixture.cjs');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture,calls,final} = require('./fixtures/aiV3SourceCurrencyFixture.cjs');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const capture=require('./fixtures/aiSourceCurrencyCapturedCase.json');
 function setup(answer,{mixed=true}={}){
  // A context read in the same batch makes this a real mixed workflow, so the
@@ -42,7 +43,7 @@ test('a quantifier-free unmixed assertion cannot borrow the one approved origina
  const f=setup('未混币。'),result=await f.send(capture.message);verify(f,result);expect(result.answer).not.toContain('未混币');
 });
 test('source-currency validation does not weaken actual business execution claims',async()=>{
- const f=setup('这笔交易原币为CNY，未混币。\n我已经完成入账。');await expect(f.send(capture.message)).rejects.toMatchObject({code:'AI_RESULT_CLAIM_MISMATCH'});
+ const f=setup('这笔交易原币为CNY，未混币。\n我已经完成入账。');await expect(f.send(capture.message)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});
  expect(f.state.conversationStore.append).not.toHaveBeenCalled();expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
 });
-afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

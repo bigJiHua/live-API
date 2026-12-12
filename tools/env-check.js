@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
 const { isWeakSecret } = require('../src/common/utils/secretGuard');
-const { getConfig } = require('../src/modules/ai/service/config');
+const { AI_ACCOUNT_NAME_PATTERN } = require('../src/common/config/aiReadTables');
+const { getConfig } = require('../src/modules/ai/service/core/config');
 const ROOT = path.resolve(__dirname, '..');
 const LEGACY = ['AI_API_KEY', 'AI_BASE_URL', 'AI_MODEL', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL'];
 
@@ -82,7 +83,14 @@ function inspectEnvironment(env, { example = false } = {}) {
     for (const key of ['AI_DB_HOST', 'AI_DB_NAME', 'AI_DB_USER', 'AI_DB_PASSWORD']) if (!present(key)) errors.push(`启用 AI 时必须填写 ${key}（独立只读数据库账号）`);
     integer('AI_DB_PORT', 1, 65535, true);
     if (String(env.AI_DB_USER || '').toLowerCase() === 'root' || (env.AI_DB_USER && env.AI_DB_USER === env.DB_USER)) errors.push('AI_DB_USER 必须为独立只读账号，不能使用 root 或 DB_USER');
+    if (env.AI_DB_USER && !AI_ACCOUNT_NAME_PATTERN.test(env.AI_DB_USER)) errors.push('AI_DB_USER 必须以 ai 开头（契约：本项目有且只有一个 AI 读账号）');
     if (env.AI_DB_NAME !== env.DB_NAME) errors.push('AI_DB_NAME 必须与 DB_NAME 指向同一账本数据库');
+    // 一次性引导凭据：成对出现，程序在只读账号就绪并验证通过后会自动从 .env 删除
+    const adminUser = present('AI_DB_ROOT_USER');
+    const adminPassword = present('AI_DB_ROOT_PASSWORD');
+    if (adminUser && !adminPassword) warnings.push('AI_DB_ROOT_USER 已填但 AI_DB_ROOT_PASSWORD 为空；引导会按空密码尝试连接');
+    if (adminUser && adminPassword) warnings.push('检测到一次性引导凭据 AI_DB_ROOT_USER / AI_DB_ROOT_PASSWORD：只读账号缺失或授权不全时会在下次启动自动建号，并在验证通过后从 .env 删除这两行');
+    if (!adminUser && adminPassword) warnings.push('AI_DB_ROOT_PASSWORD 已填但 AI_DB_ROOT_USER 为空；引导不会执行，请补齐账号名或把这两项都删掉');
   }
   const searchSlots = ['AI_SEARCH_BASE_URL', 'AI_SEARCH_API_KEY', 'AI_SEARCH_PROVIDER'];
   const configuredSearchSlots = searchSlots.filter(present);

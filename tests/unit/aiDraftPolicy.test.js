@@ -1,4 +1,4 @@
-const { isSupportedDraftCategory } = require('../../src/modules/ai/service/draftPolicy');
+const { isSupportedDraftCategory } = require('../../src/modules/ai/service/business/draftPolicy');
 
 const ordinary = { id: 'category-1', name: '餐饮', type: 'expense' };
 const specialNames = ['转账', '提现', '购汇', '结汇', '还款', '信用卡还款',

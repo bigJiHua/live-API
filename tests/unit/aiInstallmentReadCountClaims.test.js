@@ -1,6 +1,6 @@
-const { normalizeInstallmentSavedStateClaims: normalize } = require('../../src/modules/ai/service/queryInstallmentStateClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
-const { normalizeInstallmentRemainingClaims: remainingProse } = require('../../src/modules/ai/service/queryInstallmentStateClaims');
+const { normalizeInstallmentSavedStateClaims: normalize } = require('../../src/modules/ai/service/claims/queryInstallmentStateClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
+const { normalizeInstallmentRemainingClaims: remainingProse } = require('../../src/modules/ai/service/claims/queryInstallmentStateClaims');
 
 const raw = `目前只找到 1 个启用中的分期计划，情况如下：
 

@@ -1,10 +1,10 @@
-const { validateQueryMeta } = require('../../src/modules/ai/service/queryMetadata');
-const { queryEffectiveArgs } = require('../../src/modules/ai/service/queryEffectiveArgs');
-const { sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/queryContext');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { normalizeQueryPagination, queryCoverageProse } = require('../../src/modules/ai/service/queryCoverageProse');
-const { effectiveGoalScope, goalDataset } = require('../../src/modules/ai/service/queryEvidenceGate');
-const { planQuery, pageInfo } = require('../../src/modules/ai/service/largeQuery');
+const { validateQueryMeta } = require('../../src/modules/ai/service/query/queryMetadata');
+const { queryEffectiveArgs } = require('../../src/modules/ai/service/query/queryEffectiveArgs');
+const { sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/query/queryContext');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { normalizeQueryPagination, queryCoverageProse } = require('../../src/modules/ai/service/query/queryCoverageProse');
+const { effectiveGoalScope, goalDataset } = require('../../src/modules/ai/service/claims/queryEvidenceGate');
+const { planQuery, pageInfo } = require('../../src/modules/ai/service/query/largeQuery');
 
 const range = { startDate: '2023-11-12', endDate: '2026-11-12' };
 const scope = { domains: ['finance'], ...range };

@@ -5,7 +5,7 @@ jest.mock('../../src/common/config/db', () => ({
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Key target test must not access DB'); }) }));
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 const { createTestService, testEnv } = require('../helpers/aiFixture');
 const original = { apiUrl: 'https://provider-one.test/v1', apiKey: 'synthetic-original-key', model: 'model-one' };
 const newKey = 'synthetic-new-target-key';

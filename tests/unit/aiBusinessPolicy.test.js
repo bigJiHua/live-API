@@ -1,5 +1,5 @@
-const { businessPolicy } = require('../../src/modules/ai/service/businessPolicy');
-const { createBusinessService } = require('../../src/modules/ai/service/businessService');
+const { businessPolicy } = require('../../src/modules/ai/service/business/businessPolicy');
+const { createBusinessService } = require('../../src/modules/ai/service/business/businessService');
 test('production requires explicitly enabling business and separately enabling actions', () => {
   expect(businessPolicy({ NODE_ENV: 'production' })).toMatchObject({ enabled: false, actions: [] });
   expect(businessPolicy({ NODE_ENV: 'production', AI_BUSINESS_ENABLED: 'true', AI_BUSINESS_ACTIONS: 'todo.create,diary.create' })).toMatchObject({ enabled: true, actions: ['todo.create', 'diary.create'] });

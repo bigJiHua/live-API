@@ -1,4 +1,4 @@
-const {evaluateTransactionRisk,summarizeAmountBaseline}=require('../../src/modules/ai/service/transactionRisk');
+const {evaluateTransactionRisk,summarizeAmountBaseline}=require('../../src/modules/ai/service/business/transactionRisk');
 const now=new Date('2026-11-06T08:00:00Z');
 const fields={amount:'100',direction:0,currency:'CNY',categoryId:'traffic'};
 const funds={status:'pass',reasonCodes:[],currency:'CNY',availableAmount:'500',coverage:'complete',source:'authoritative-application-ledger',asOf:now.toISOString(),expiresAt:'2026-11-06T08:00:30Z'};

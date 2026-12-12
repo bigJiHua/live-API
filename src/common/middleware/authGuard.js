@@ -33,8 +33,8 @@ const authGuard = async (req, res, next) => {
     const token = extractToken(req);
 
     if (!token) {
-      // TEMP PROBE 2026-11-06: 抓 Cookie 缺失根因（定位后移除）
-      console.warn("[auth-probe] no token", req.method, req.originalUrl, "cookieHeader=" + !!req.headers.cookie, "cookieNames=" + String(req.headers.cookie || "").split(";").map(v => v.trim().split("=")[0]).join(","), "authHeader=" + !!req.headers.authorization);
+      // Cookie 缺失根因已于 2026-11-15 定位（web 探测通道误判 8303，见 web/src/utils/authState.js），
+      // 2026-11-06 的 auth-probe 临时日志移除。
       return res.json({ status: 401, message: "未提供认证令牌" });
     }
 

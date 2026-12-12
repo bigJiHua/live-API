@@ -1,4 +1,4 @@
-const { buildPersonalizationContext, createContextMemoryStore, resolvePersonalizedLanguage } = require('../../src/modules/ai/service/personalizationContext');
+const { buildPersonalizationContext, createContextMemoryStore, resolvePersonalizedLanguage } = require('../../src/modules/ai/service/memory/personalizationContext');
 const state = () => ({ settings: { useMemory: true, useProfile: true }, rules: [{ text: '先给结论', enabled: true },
   { text: '已停用规则', enabled: false }], profile: { items: [{ id: 'p', category: 'likes', text: '喜欢图表',
     origin: 'ai', confirmed: false, evidence: [{ quote: 'private source' }] }] }, disabledMemories: ['disabled.md'], deletedMemories: ['deleted.md'] });

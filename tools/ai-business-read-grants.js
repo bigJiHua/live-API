@@ -4,10 +4,9 @@ const assert = require('assert/strict');
 const path = require('path');
 const mysql = require('mysql2/promise');
 require('dotenv').config({ path: path.join(__dirname,'../.env') });
-const { getConfig } = require('../src/modules/ai/service/config');
-const TABLES = Object.freeze(['account','account_balance','card_base','card_bill','card_repay','card_credit_pool','card_foreign_register','bus_category',
-  'budget','todo','work_salary','work_job','asset_snapshot','asset_register','fixed_asset','fund','bus_fund_history','bus_recurring']);
-const forbidden = ['user_info','user_log','device_crypto','security_verify_log','sys_attachment'];
+const { getConfig } = require('../src/modules/ai/service/core/config');
+// 白名单与敏感表清单单一来源（运行时引导与运维工具共用，避免两处漂移）
+const { TABLES, forbidden } = require('../src/common/config/aiReadTables');
 async function main() {
   const config = getConfig();
   assert.equal(config.dataSource,'user-readonly'); assert.equal(config.db.database,process.env.DB_NAME || 'live');
@@ -33,4 +32,4 @@ async function main() {
   } finally { await read.end(); await admin.end(); }
 }
 if (require.main === module) main().catch(cause => { console.error(JSON.stringify({ failed: true,code: cause.code || cause.name })); process.exitCode = 1; });
-module.exports = { main,TABLES };
+module.exports = { main,TABLES, forbidden };

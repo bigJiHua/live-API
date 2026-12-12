@@ -6,7 +6,7 @@ const mysql = require('mysql2/promise');
 
 async function inspect() {
   const env = { ...dotenv.parse(fs.readFileSync(path.join(__dirname, '../.env'))), ...process.env };
-  const { getConfig } = require('../src/modules/ai/service/config');
+  const { getConfig } = require('../src/modules/ai/service/core/config');
   const config = getConfig(env);
   if (config.mode !== 'deepseek' || config.dataSource !== 'user-readonly') {
     throw Object.assign(new Error('Real-data configuration required'), { code: 'AI_REAL_CONFIG_REQUIRED' });
@@ -35,10 +35,10 @@ async function inspect() {
       ('account','account_balance','card_base','card_bill','bus_ai_draft','ai_conversation','ai_message')`);
     const [columns] = await write.execute(`SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME='bus_ai_draft' AND COLUMN_NAME IN ('amount','trans_date','status')`);
-    const { createReadRepository } = require('../src/modules/ai/service/readRepository');
+    const { createReadRepository } = require('../src/modules/ai/service/query/readRepository');
     const repo = createReadRepository(config.db);
     try {
-      const today = require('../src/modules/ai/service/validation').todayShanghai();
+      const today = require('../src/modules/ai/service/business/validation').todayShanghai();
       const range = { startDate: today.slice(0, 7) + '-01', endDate: today };
       const summary = await repo.summary(userId, range);
       const detail = await repo.transactions(userId, { ...range, limit: 20, offset: 0 });

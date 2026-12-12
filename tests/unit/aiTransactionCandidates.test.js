@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db',()=>({execute:()=>{throw new Error('Public DB forbidden');}}));
 const crypto=require('crypto');
-const {createTransactionCandidateStore}=require('../../src/modules/ai/service/transactionCandidates');
+const {createTransactionCandidateStore}=require('../../src/modules/ai/service/business/transactionCandidates');
 const {isEncrypted}=require('../../src/common/utils/fieldCrypto');
 function fixture() {
   const rows=[],operations=[];let clock=Date.parse('2026-11-06T04:00:00Z');

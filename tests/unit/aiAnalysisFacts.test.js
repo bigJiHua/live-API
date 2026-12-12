@@ -1,5 +1,5 @@
-const { enrichAnalysisDatasets, cents, money, percent } = require('../../src/modules/ai/service/analysisFacts');
-const { loadDraftContext } = require('../../src/modules/ai/service/draftContext');
+const { enrichAnalysisDatasets, cents, money, percent } = require('../../src/modules/ai/service/query/analysisFacts');
+const { loadDraftContext } = require('../../src/modules/ai/service/business/draftContext');
 function monthly(overrides = {}) {
   return { domain: 'finance', datasetId: 'finance-monthly', columns: [
     { key: 'month', type: 'date' }, { key: 'income', type: 'money' }, { key: 'expense', type: 'money' }],

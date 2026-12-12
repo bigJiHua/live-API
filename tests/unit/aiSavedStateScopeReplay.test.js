@@ -1,9 +1,9 @@
 // Saved-state canonical scope runs after actual tool validation, never before it.
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw new Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw new Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Paid provider forbidden');})}));
-const publicDb=require('../../src/common/config/db');const {deepseekChat}=require('../../src/modules/ai/service/deepseek');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Paid provider forbidden');})}));
+const publicDb=require('../../src/common/config/db');const {deepseekChat}=require('../../src/modules/ai/service/core/deepseek');
 const {fixture,calls,final,now}=require('../fixtures/aiV3MemoryFixture');
-const {validateTool}=require('../../src/modules/ai/service/v3Tools');
+const {validateTool}=require('../../src/modules/ai/service/orchestration/v3Tools');
 const noMemory=()=>({list:jest.fn(async()=>({files:[],count:0,warnings:[]}))});
 function setup(responses,datasetId='work-rules'){
  const f=fixture(responses,{memoryStore:noMemory()});f.state.businessPolicy.domains.push('work');

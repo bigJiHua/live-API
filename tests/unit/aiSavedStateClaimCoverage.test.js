@@ -1,5 +1,5 @@
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
-const { normalizeSavedStateClaims, queryCoverageProse } = require('../../src/modules/ai/service/queryCoverageProse');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
+const { normalizeSavedStateClaims, queryCoverageProse } = require('../../src/modules/ai/service/query/queryCoverageProse');
 const datasets = [{ datasetId: 'installment-plans', title: '分期计划',
   columns: [{ key: 'pending', type: 'number' }, { key: 'entered', type: 'number' }], rows: [{ name: '示例分期', pending: 1, entered: 0 }],
   queryMeta: { queryId: 'q_123456789012345678901234', effectiveScope: { startDate: '2026-11-01', endDate: '2026-11-09' }, filters: {},

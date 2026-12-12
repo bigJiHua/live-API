@@ -4,7 +4,7 @@ const { createAiRouter } = require('../../src/modules/ai/api');
 const { createTestService } = require('../helpers/aiFixture');
 let server, base;
 const service = createTestService();
-const values = { dailyProviderCalls: 10000, maxUsageTokens: 1000000, maxOutputTokens: 'max', providerTimeoutMs: 105000, turnTimeoutMs: 300000 };
+const values = { dailyProviderCalls: 10000, maxProviderCalls: 20, maxToolCalls: 50, maxUsageTokens: 1000000, maxOutputTokens: 'max', providerTimeoutMs: 105000, turnTimeoutMs: 300000 };
 const call = (method, data, owner = 'owner') => fetch(base, { method, headers: { 'Content-Type': 'application/json', ...(owner ? { 'x-test-owner': owner } : {}) },
   ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
 beforeAll(async () => {
@@ -21,6 +21,11 @@ test('登录用户读取、提高和恢复本人配置，拒绝匿名请求及�
   expect((await call('GET', undefined, null)).status).toBe(401);
   const saved = await call('PUT', { data: values }); expect(saved.status).toBe(200);
   expect((await saved.json()).data.values).toEqual(values);
+  const legacy = Object.fromEntries(Object.entries(values).filter(([key]) => !['maxProviderCalls', 'maxToolCalls'].includes(key)));
+  const legacySaved = await call('PUT', legacy); expect(legacySaved.status).toBe(200);
+  expect((await legacySaved.json()).data.values).toEqual(values);
+  for (const invalid of [{ maxProviderCalls: 21 }, { maxToolCalls: 51 }, { maxProviderCalls: 0 }, { maxToolCalls: '8' }])
+    expect((await call('PUT', { ...values, ...invalid })).status).toBe(400);
   const other = (await (await call('GET', undefined, 'other')).json()).data;
   expect(other.overrides.dailyProviderCalls).toBeNull();
   const forged = await call('PUT', { ...values, userId: 'other' }); expect(forged.status).toBe(400);

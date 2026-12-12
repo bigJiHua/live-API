@@ -1,9 +1,9 @@
 const crypto = require('crypto');
 const { createAiService } = require('../../src/modules/ai/service');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 const { createMemoryRequestGuard } = require('./aiRequestFixture');
-const { digestInput } = require('../../src/modules/ai/service/requestGuard');
+const { digestInput } = require('../../src/modules/ai/service/core/requestGuard');
 const { preflightTransaction } = require('../../src/common/services/financialPreflight');
 
 function testEnv(extra = {}) {

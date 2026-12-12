@@ -1,9 +1,10 @@
 jest.mock('../../src/common/config/db', () => ({execute: jest.fn(() => {throw Error('Public DB forbidden');}), getConnection: jest.fn(() => {throw Error('Public DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({deepseekChat: jest.fn(() => {throw Error('Paid provider forbidden');})}));
 jest.mock('mysql2/promise', () => ({createPool: jest.fn(() => {throw Error('Public DB forbidden');})}));
-const {fixture} = require('../fixtures/aiV3MemoryFixture');
-const helper = require('../../src/modules/ai/service/queryFundProse');
-const {buildQueryAnswer} = require('../../src/modules/ai/service/v3Service');
+const {fixture: baseFixture} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const helper = require('../../src/modules/ai/service/prose/queryFundProse');
+const {buildQueryAnswer} = require('../../src/modules/ai/service/orchestration/v3Service');
 const capture = require('../fixtures/aiFundAmountConnectorCaptured.json'), clone = value => structuredClone(value), outcomes = [];
 const partial = () => clone(capture.current.result.datasets[0]), full = () => clone(capture.previous.result.datasets[0]);
 const phrase = '区间内本金增量仍为 0.00';
@@ -128,7 +129,7 @@ test('actual createV3Service replays the three original provider rounds and excl
   outcomes.push({mode: process.env.AI_F22_FUND_MODE || 'candidate', requestId: capture.current.requestId, sourceDigest: capture.sourceDigest,
     sourceKind: 'original-paid-response/scripted-replay/current-actual-service', originalAnswer: capture.current.result.answer,
     result, providerInputs, taskInputs, replayAudits: f.audits, scriptedProviderCalls: f.provider.mock.calls.length, repositoryCalls: f.repository.query.mock.calls});
-  expect(f.provider).toHaveBeenCalledTimes(3); expect(f.repository.query).toHaveBeenCalledTimes(1);
+  expect(f.provider).toHaveBeenCalledTimes(3 + f.audits.filter(entry => entry.phase === "output-recovery").length); expect(f.repository.query).toHaveBeenCalledTimes(1);
   expect(result.answer).not.toContain(phrase);
   expect(result.answer).toContain('示例基金2号 · 2026-11-04：收益增量 -3.2500，本金增量 0.00');
   expect(result.answer).toContain('2026-11-01 至 2026-11-09');
@@ -158,5 +159,5 @@ test('actual createV3Service replays the three original provider rounds and excl
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

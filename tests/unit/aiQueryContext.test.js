@@ -1,4 +1,4 @@
-const { buildQueryContext, resolveQueryArgs, finalizeQueryContext, sanitizeQueryContext, bindQuerySubject, attachQueryResults, explicitPeriod } = require('../../src/modules/ai/service/queryContext');
+const { buildQueryContext, resolveQueryArgs, finalizeQueryContext, sanitizeQueryContext, bindQuerySubject, attachQueryResults, explicitPeriod } = require('../../src/modules/ai/service/query/queryContext');
 const today = '2026-11-08';
 const build = (message, previous) => buildQueryContext({ message, today, previous });
 

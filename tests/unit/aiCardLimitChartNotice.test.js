@@ -1,6 +1,6 @@
 const paid=require('../fixtures/aiCardLimitBasisPaidRegression.json');
 const {capture,extracted}=paid;
-const {cardLimitChartNotice,cardLimitChartExplanation,explicitLimitBasis,NOTICE}=require('../../src/modules/ai/service/queryCardLimitChartNotice');
+const {cardLimitChartNotice,cardLimitChartExplanation,explicitLimitBasis,NOTICE}=require('../../src/modules/ai/service/prose/queryCardLimitChartNotice');
 function setup(){const dataset=structuredClone(capture.payload.data.datasets[0]),chart=structuredClone(capture.payload.data.chart),meta=dataset.queryMeta;
  const args={datasetId:dataset.datasetId,queryId:meta.queryId,...meta.requestedScope,limit:10,direction:'both',filter:''};
  return{message:capture.message,answer:capture.payload.data.answer,chart,datasets:[dataset],today:'2026-11-09',queryInputs:new Map([[meta.queryId,args]]),goals:[{

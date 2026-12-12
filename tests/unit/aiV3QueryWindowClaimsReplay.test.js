@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Live DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Live DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Live provider forbidden');})}));
-const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Live provider forbidden');})}));
+const {fixture: baseFixture,final,calls} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const captured=require('../fixtures/aiQueryWindowN06Recorded.json');
 const rawAnswer=JSON.parse(captured.responses[1].content).answer;
 const prefix=rawAnswer.split('几点解读：')[0];
@@ -23,7 +24,11 @@ function cardsReplay(claim,{complete=false,capturedExact=false}={}){
   return{f,send,wanted};
 }
 function durable(f,result){
-  expect(f.provider).toHaveBeenCalledTimes(2);expect(f.repository.query).toHaveBeenCalledTimes(1);
+  const corrections = f.audits.filter(entry => entry.phase === 'output-recovery');
+  expect(f.provider).toHaveBeenCalledTimes(2 + corrections.length);
+  expect(corrections.every(entry => entry.response.origin === 'model' && entry.response.recovery === 'AI_REVISE')).toBe(true);
+  expect(f.provider.mock.calls.slice(2).every(call => call[2].length === 0)).toBe(true);
+  expect(f.repository.query).toHaveBeenCalledTimes(1);
   expect(f.provider.mock.calls[1][2]).toEqual([]);expect(f.state.conversationStore.append).toHaveBeenCalledTimes(1);
   expect(f.state.conversationStore.append.mock.calls[0][2].answer).toBe(result.answer);
   expect(f.state.conversationStore.append.mock.calls[0][2].business.datasets).toEqual(result.datasets);
@@ -97,7 +102,7 @@ test.each([['所有流水支出合计100.00元。',true],['所有流水支出合
   });
 test.each(['全部信用卡临时额度为0元。','所有信用卡最早到期的是示例Visa。','所有卡均未确认币种。'])(
   'complete type counts cannot mask partial or unavailable card attributes in actual service prose: %s',claim=>{
-    const {buildQueryAnswer}=require('../../src/modules/ai/service/v3Service');
+    const {buildQueryAnswer}=require('../../src/modules/ai/service/orchestration/v3Service');
     const cards=structuredClone(captured.result.datasets[0]);
     const counts={datasetId:'card-counts',domain:'card',title:'卡片数量',columns:[{key:'type',label:'类型',type:'text'},{key:'count',label:'数量',type:'number'}],
       rows:[{type:'信用卡',count:20}],summary:{count:20,totalCount:20},truncated:false,
@@ -107,7 +112,7 @@ test.each(['全部信用卡临时额度为0元。','所有信用卡最早到期�
   });
 test.each([['购汇最早发生于2026-05-01。',true],['购汇最早发生于2026-05-02。',false],['购汇在所有分类里最早发生于2026-05-01。',false]])(
   'a published category date bound stays with that exact category/date and cannot rank unseen categories: %s',(claim,keep)=>{
-    const {buildQueryAnswer}=require('../../src/modules/ai/service/v3Service');
+    const {buildQueryAnswer}=require('../../src/modules/ai/service/orchestration/v3Service');
     const data={datasetId:'finance-categories',domain:'finance',title:'分类收支',columns:[{key:'category',type:'text'},{key:'firstDate',type:'date'},{key:'lastDate',type:'date'}],
       rows:[{category:'购汇',firstDate:'2026-05-01',lastDate:'2026-05-31'}],summary:{},truncated:true,
       queryMeta:{queryId:'q_333333333333333333333333',matchedRowCount:23,returnedRowCount:1,rowsComplete:false,summaryComplete:true,rankingComplete:false}};
@@ -116,6 +121,6 @@ test.each([['购汇最早发生于2026-05-01。',true],['购汇最早发生于20
   });
 afterAll(()=>{
  expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
- expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+ expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });
 

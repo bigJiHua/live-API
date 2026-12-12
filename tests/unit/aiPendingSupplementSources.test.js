@@ -1,8 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: () => { throw new Error('DB forbidden in pending-source tests'); } }));
 const crypto = require('crypto');
 const { buildPendingTransactionContext, carryPendingTransactionSources, pinPendingTransactionSupplement,
-  sanitizePendingTransactionContext, TTL_MS, MAX_SUPPLEMENT_SOURCES, MAX_CARRY_SOURCES } = require('../../src/modules/ai/service/pendingTransactions');
-const { explicitUniqueAccountSelection, isRejectedAccountSelection } = require('../../src/modules/ai/service/candidateSelection');
+  sanitizePendingTransactionContext, TTL_MS, MAX_SUPPLEMENT_SOURCES, MAX_CARRY_SOURCES } = require('../../src/modules/ai/service/business/pendingTransactions');
+const { explicitUniqueAccountSelection, isRejectedAccountSelection } = require('../../src/modules/ai/service/business/candidateSelection');
 const id = () => crypto.randomUUID();
 const conversationId = id(), sourceId = id(), date = '2026-11-08';
 const now = new Date('2026-11-08T12:54:06Z').getTime();

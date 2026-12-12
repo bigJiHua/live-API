@@ -3,7 +3,7 @@ const assert = require('assert/strict');
 const mysql = require('mysql2/promise');
 const { TEST_DB, TEST_USER, rebuildDatabase, seedFixtures } = require('../real/harness');
 const { seedLiveDomains } = require('./liveFixtures');
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
 
 async function verify() {
   if (process.env.AI_EVAL_SEED_VERIFY !== '1' || TEST_DB !== 'live_ai_test')
@@ -38,7 +38,7 @@ async function verify() {
     assert.equal(assets.rows.find(row => row.type === 'debit').positiveAssets, '52000.00');
     assert.equal(assets.rows.find(row => row.type === 'credit').creditDebt, '8500.00');
     assert.equal(assets.rows.find(row => row.type === 'virtual_wechat').positiveAssets, '320.00');
-    const { createWebSearchBudget } = require('../../src/modules/ai/service/webSearchBudget');
+    const { createWebSearchBudget } = require('../../src/modules/ai/service/search/webSearchBudget');
     const secondPool = mysql.createPool({ host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT || 3306),
       user: process.env.DB_USER || 'root', password: process.env.DB_PASSWORD || '', database: TEST_DB, connectionLimit: 6 });
     try {

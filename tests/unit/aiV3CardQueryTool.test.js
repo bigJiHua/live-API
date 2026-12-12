@@ -1,5 +1,5 @@
-const { validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { validateQueryMeta } = require('../../src/modules/ai/service/queryMetadata');
+const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { validateQueryMeta } = require('../../src/modules/ai/service/query/queryMetadata');
 
 const today = '2026-11-08';
 const recorded = { datasetId: 'card-monthlyConsumption', cardTypes: ['debit'], startDate: '2026-08-01',

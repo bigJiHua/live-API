@@ -2,12 +2,12 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw Error('Live SQL pool forbidden'); }) }));
 const crypto = require('node:crypto');
 const { createTestService, createMemoryRequestGuard } = require('../helpers/aiFixture');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createUserBudgetStore, BUDGET_FIELDS } = require('../../src/modules/ai/service/userBudgetSettings');
-const { createAiConfigStore } = require('../../src/modules/ai/service/aiConfigStore');
-const { adaptChatRequest } = require('../../src/modules/ai/service/providerCapabilities');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createUserBudgetStore, BUDGET_FIELDS } = require('../../src/modules/ai/service/core/userBudgetSettings');
+const { createAiConfigStore } = require('../../src/modules/ai/service/core/aiConfigStore');
+const { adaptChatRequest } = require('../../src/modules/ai/service/core/providerCapabilities');
 
-const defaults = { dailyProviderCalls: 100, maxUsageTokens: 1000, maxOutputTokens: 128, providerTimeoutMs: 1000, turnTimeoutMs: 30000 };
+const defaults = { dailyProviderCalls: 100, maxProviderCalls: 5, maxToolCalls: 8, maxUsageTokens: 1000, maxOutputTokens: 128, providerTimeoutMs: 1000, turnTimeoutMs: 30000 };
 const reset = Object.fromEntries(Object.keys(defaults).map(key => [key, null]));
 const plain = () => ({ message: { role: 'assistant', content: '你好，可以继续交流。' }, usage: { total_tokens: 100 } });
 
@@ -17,7 +17,8 @@ async function setup(provider = jest.fn(async () => plain())) {
     if (sql.includes('FROM ai_config')) return [[Object.fromEntries(BUDGET_FIELDS.map(field => [field.column, defaults[field.key]]))]];
     if (sql.startsWith('SELECT user_id,')) return [[...rows.values()].map(row => ({ ...row }))];
     if (sql.startsWith('INSERT INTO ai_user_preference')) {
-      rows.set(params[0], { user_id: params[0], ...Object.fromEntries(BUDGET_FIELDS.map((field, i) => [field.column, params[i + 1]])) });
+      const columns = sql.match(/INSERT INTO ai_user_preference \(([^)]+)\)/)[1].split(',').map(key => key.trim()).slice(1);
+      rows.set(params[0], { ...(rows.get(params[0]) || {}), user_id: params[0], ...Object.fromEntries(columns.map((column, i) => [column, params[i + 1]])) });
       return [{ affectedRows: 1 }];
     }
     throw Error('Unexpected budget fixture SQL');

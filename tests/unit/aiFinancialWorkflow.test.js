@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db',()=>({execute:()=>{throw new Error('Public DB forbidden');}}));
 jest.mock('mysql2/promise',()=>({createPool:()=>{throw new Error('MySQL forbidden');}}));
-const {createFinancialWorkflow}=require('../../src/modules/ai/service/financialWorkflow');
+const {createFinancialWorkflow}=require('../../src/modules/ai/service/business/financialWorkflow');
 const {createMemoryFinancialRepository,createTestRepository}=require('../helpers/aiFixture');
 const now=()=>new Date('2026-11-06T04:00:00Z');
 const fields={amount:'39.91',direction:0,currency:'CNY',transDate:'2026-11-06',accountId:'fixture_balance',categoryId:'fixture_food',payMethod:'微信',remark:'午饭'};

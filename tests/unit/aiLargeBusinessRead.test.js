@@ -1,7 +1,7 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
-const { createBusinessReadRepository, validateScope } = require('../../src/modules/ai/service/businessRead');
-const { normalizeTotals } = require('../../src/modules/ai/service/largeDatasetSql');
-const { decimalString } = require('../../src/modules/ai/service/businessRead');
+const { createBusinessReadRepository, validateScope } = require('../../src/modules/ai/service/business/businessRead');
+const { normalizeTotals } = require('../../src/modules/ai/service/query/largeDatasetSql');
+const { decimalString } = require('../../src/modules/ai/service/business/businessRead');
 
 const fixedNow = () => new Date('2026-11-12T04:00:00Z');
 const range = { startDate: '2023-11-12', endDate: '2026-11-12' };

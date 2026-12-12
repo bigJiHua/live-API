@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: () => { throw new Error('Public DB forbidden'); } }));
 const { buildPendingTransactionContext, carryPendingTransactionSources, pendingBatchCoverage,
-  isPendingTransactionCancellation, isExplicitSelectedAccount } = require('../../src/modules/ai/service/pendingTransactions');
+  isPendingTransactionCancellation, isExplicitSelectedAccount } = require('../../src/modules/ai/service/business/pendingTransactions');
 
 const conversationId = '052af9f1-7519-446a-9130-6669c2b685ce';
 const turnId = '9fb89be8-4fb7-43b4-a3b7-e57951027bb5';

@@ -6,7 +6,7 @@ jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error
 jest.mock('axios', () => ({ post: jest.fn() }));
 const sharp = require('sharp');
 const axios = require('axios');
-const { prepareOcrImage, validateOcrResult, recognizePaymentImage } = require('../../src/modules/ai/service/ocr');
+const { prepareOcrImage, validateOcrResult, recognizePaymentImage } = require('../../src/modules/ai/service/business/ocr');
 const crypto = require('crypto');
 const { createLegacyTestService: createTestService, createTestRepository, createMemoryDraftStore, createMemoryConversationStore, createMemoryCandidateStore, createMemoryFinancialRepository, createMemoryRequestGuard, createMemoryWriteDb, call } = require('../helpers/aiFixture');
 

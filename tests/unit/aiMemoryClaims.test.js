@@ -1,6 +1,11 @@
-const { reconcileMemoryClaims } = require('../../src/modules/ai/service/memoryClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { reconcileMemoryClaims } = require('../../src/modules/ai/service/memory/memoryClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 const receipt = { saved: true, path: 'preferences.md', revision: 'a'.repeat(64) };
+
+test.each(['今晚三笔都记好了草稿。', '记好了这笔交易。', '记好了收支。'])
+  ('financial draft wording is checked by business receipts without becoming a memory claim: %s', answer => {
+    expect(reconcileMemoryClaims(answer)).toMatchObject({ answer, corrected: false });
+  });
 
 test.each(['已记住你的图表偏好。', '我记住了。', '已保存到长期记忆。', '已将你的偏好保存到长期记忆。',
   '已更新答复偏好。', '偏好已保存。', '答复偏好保存成功。'])('missing saved receipt corrects Chinese memory completion: %s', answer => {

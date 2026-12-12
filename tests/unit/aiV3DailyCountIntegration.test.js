@@ -1,6 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw new Error('Real DB forbidden');}),getConnection:jest.fn(()=>{throw new Error('Real DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Real provider forbidden');})}));
-const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw new Error('Real provider forbidden');})}));
+const {fixture: baseFixture,final,calls} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
 const reports=[];
 // N04 paid capture c84ec6d9-7a44-4b83-bf0b-7762069ed7c1; original request did not specify sorting.
 // This count-guard replay explicitly authorizes the captured expenseDesc rows; original rows/metadata/JSON are unchanged.
@@ -206,5 +207,5 @@ test('actual service still removes an unpublished net amount',async()=>{
 afterAll(()=>{
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

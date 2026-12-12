@@ -1,4 +1,4 @@
-const {resolveResponseLanguage,languageInstruction,responseLanguageMismatch}=require('../../src/modules/ai/service/responseLanguage');
+const {resolveResponseLanguage,languageInstruction,responseLanguageMismatch}=require('../../src/modules/ai/service/conversation/responseLanguage');
 test.each([
  ['What language should you use for programming explanations, and what color do I prefer? Read my saved memory first.','en'],
  ['Search my saved memory for the literal text "English" and show me the matching original text.','en'],

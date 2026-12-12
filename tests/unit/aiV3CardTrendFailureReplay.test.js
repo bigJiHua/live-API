@@ -5,11 +5,11 @@ jest.mock('../../src/common/config/db', () => ({
   execute: jest.fn(() => { throw new Error('Live DB forbidden in recorded trend replay'); }),
   getConnection: jest.fn(() => { throw new Error('Live DB forbidden in recorded trend replay'); }),
 }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden in recorded trend replay'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const readInput = messages => JSON.parse(messages.find(message => message.role === 'user'
   && message.content.startsWith('TASK_INPUT:\n')).content.slice('TASK_INPUT:\n'.length));
@@ -39,6 +39,7 @@ function replay({ overrideTrend } = {}) {
       cardTypes: ['debit'], groupBy: 'cardMonth', sort: 'monthAsc', limit: 1,
     });
     if (monthly) {
+      if (JSON.parse(toolMessages.at(-1).content).status === 'error') return final({ answer: '查询未完成，请核对消费趋势的查询参数。' });
       const dataset = JSON.parse(toolMessages.at(-1).content).datasets[0];
       return final({ answer: '按月数据已返回。', chart: { datasetId: dataset.datasetId,
         queryId: dataset.queryMeta.queryId, type: 'line', xKey: 'month', yKeys: ['amountCNY'], title: '信用卡每月消费趋势' } });
@@ -136,13 +137,13 @@ test.each([{ direction: 'income' }, { groupBy: 'unsupported-group' }])(
       await f.send('最近三个月哪张借记卡支出最高？');
       await f.send('那信用卡呢？');
       const result = await f.send('按每月给消费趋势图。').catch(error => error);
-      expect(result).toMatchObject({ status: 400, code: 'AI_TOOL_ARGUMENT_INVALID' });
-      // The first rejection retains the original code. C1 grants one correction;
-      // the scripted second monthAsc request is still unsupported and terminal.
+      expect(result.answer).toContain('查询未完成'); expect(result.datasets).toEqual([]);
+      // Rejected parameters receive bounded feedback and never return stale
+      // monthly data. The final answer honestly reports the missing query.
       expect(f.audits.findLast(entry => entry.phase === 'tool-recovery')).toMatchObject({
-        errorCode: overrideTrend.direction ? 'AI_TOOL_ARGUMENT_INVALID' : 'AI_INVALID_INPUT' });
+        errorCode: 'AI_TOOL_ARGUMENT_INVALID' });
       expect(f.repository.query).toHaveBeenCalledTimes(2);
-      expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
+      expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
     } finally { quiet.mockRestore(); }
   });
 test('a complete scoped monthly chart finishes from approved facts after one model selection without a second disclosure', async () => {

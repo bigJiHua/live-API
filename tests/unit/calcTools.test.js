@@ -1,5 +1,5 @@
-const { calcDefinitions, validateCalcTool, isCalcTool, evaluateCalc } = require('../../src/modules/ai/service/calcTools');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { calcDefinitions, validateCalcTool, isCalcTool, evaluateCalc } = require('../../src/modules/ai/service/query/calcTools');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 const calc = (expression, mode) => evaluateCalc(validateCalcTool('calculate', { expression, ...(mode ? { mode } : {}) }));
 const failCode = (expression, mode) => {

@@ -1,12 +1,12 @@
 // Independent V3 security review: no provider and no public database access.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Public database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Read pool forbidden'); }) }));
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
-const { validateAmountEvidence, moneyLiterals, validateDateEvidence } = require('../../src/modules/ai/service/v3Evidence');
-const { createBusinessProposalStore } = require('../../src/modules/ai/service/businessProposals');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
+const { validateAmountEvidence, moneyLiterals, validateDateEvidence } = require('../../src/modules/ai/service/claims/v3Evidence');
+const { createBusinessProposalStore } = require('../../src/modules/ai/service/business/businessProposals');
 const { createAiBusinessActions } = require('../../src/common/services/aiBusinessActions');
-const { selectSnapshot, validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { createCallLogStore } = require('../../src/modules/ai/service/callLog');
+const { selectSnapshot, validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { createCallLogStore } = require('../../src/modules/ai/service/core/callLog');
 const NOW = Date.parse('2026-11-07T04:00:00Z');
 const BUDGET = { title: '合成交通预算', budgetType: '行', budgetAmount: '39.91', cycle: '月', planDate: '2026-11-30' };
 

@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const source = {
   "finance-monthly": {
@@ -459,7 +459,7 @@ beforeEach(() => { errorSpy = jest.spyOn(console, 'error').mockImplementation(()
 afterEach(() => errorSpy.mockRestore());
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });
 test('actual createV3Service preserves four scopes, source facts, empty salary and model chart', async () => {
   const f = replay(), result = await f.send(message); capture('four-subject-model-chart', f, result); assertFacts(f, result);
@@ -481,7 +481,7 @@ test.each(['别改查普通收入流水', '不要改查普通收入流水', '不
   });
 
 test('affirmative 分别 and a mixed deny-then-read clause retain their legitimate targets', () => {
-  const { buildQueryTaskBindings } = require('../../src/modules/ai/service/queryTaskBindings');
+  const { buildQueryTaskBindings } = require('../../src/modules/ai/service/query/queryTaskBindings');
   const tasks = { version: 1, tasks: [] };
   const positive = buildQueryTaskBindings({ message: '分别查询：6月份收入和支出月度汇总；11月已登记工资流水。', today, tasks });
   expect(positive.map(binding => binding.taskContext.targetDatasetId)).toEqual(['finance-monthly', 'work-salary']);

@@ -1,5 +1,5 @@
-const {normalizeTransactionAmount,extractMoneyTokens,parseTransactionInput,parseTransactionInputs}=require('../../src/modules/ai/service/transactionInput');
-const {assertProposalIntent,explicitAmount,validateFundEvidence}=require('../../src/modules/ai/service/businessIntent');
+const {normalizeTransactionAmount,extractMoneyTokens,parseTransactionInput,parseTransactionInputs}=require('../../src/modules/ai/service/business/transactionInput');
+const {assertProposalIntent,explicitAmount,validateFundEvidence}=require('../../src/modules/ai/service/business/businessIntent');
 const options={today:'2026-11-06',accounts:[{id:'debit-000',name:'000',type:'debit'},{id:'cash',name:'现金',type:'virtual_cash'}]};
 
 test.each([

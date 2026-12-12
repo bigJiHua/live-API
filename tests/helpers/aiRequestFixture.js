@@ -1,4 +1,4 @@
-const { createRequestGuard } = require('../../src/modules/ai/service/requestGuard');
+const { createRequestGuard } = require('../../src/modules/ai/service/core/requestGuard');
 
 // Explicit in-memory infrastructure executor. Uses the real guard, never public DB config.
 function createMemoryRequestGuard({ clock = Date.now } = {}) {
@@ -12,7 +12,7 @@ function createMemoryRequestGuard({ clock = Date.now } = {}) {
     }
     if (sql.startsWith('SELECT') && sql.includes('FROM ai_request_lane')) return [[...(lanes.has(params[0]) ? [structuredClone(lanes.get(params[0]))] : [])]];
     if (sql.startsWith('SELECT COALESCE(SUM(provider_calls)')) {
-      const calls = [...runs.values()].filter(row => row.user_id === params[0] && row.lane === 'v3-chat' &&
+      const calls = [...runs.values()].filter(row => row.user_id === params[0] && ['v3-chat', 'v3-summary'].includes(row.lane) &&
         row.created_at >= params[1] && row.created_at < params[2]).reduce((sum, row) => sum + row.provider_calls, 0);
       return [[{ calls }]];
     }
@@ -53,7 +53,8 @@ function createMemoryRequestGuard({ clock = Date.now } = {}) {
       const business = sql.includes("lane='business-chat'");
       const ocr = sql.includes("lane='ocr'");
       const v3 = sql.includes("lane='v3-chat'");
-      const allowance = v3 ? 5 : business || ocr ? 1 : 0, providerCalls = ocr || v3 ? params[3] : allowance, deadline = ocr || v3 ? params[4] : stamp;
+      const allowance = v3 ? params[3] : business || ocr ? 1 : 0;
+      const providerCalls = v3 ? params[4] : ocr ? params[3] : allowance, deadline = v3 ? params[5] : ocr ? params[4] : stamp;
       if (!row || row.lane !== (v3 ? 'v3-chat' : ocr ? 'ocr' : business ? 'business-chat' : 'local-draft') ||
         row.max_provider_calls !== allowance || row.provider_calls !== providerCalls ||
         row.status !== 'running' || row.deadline_at <= deadline) return [{ affectedRows: 0 }];
@@ -72,6 +73,12 @@ function createMemoryRequestGuard({ clock = Date.now } = {}) {
       let count = 0;
       for (const row of runs.values()) if (row.user_id === params[0] && row.expires_at <= params[1] && row.result_payload != null) { row.result_payload = null; count++; }
       return [{ affectedRows: count }];
+    }
+    if (sql.startsWith('DELETE FROM ai_request_run')) {
+      const row = runs.get(key(params[0], params[1]));
+      if (!row || row.status !== 'failed') return [{ affectedRows: 0 }];
+      runs.delete(key(params[0], params[1]));
+      return [{ affectedRows: 1 }];
     }
     if (sql.startsWith('DELETE FROM ai_request_lane')) {
       const entry = lanes.get(params[0]);

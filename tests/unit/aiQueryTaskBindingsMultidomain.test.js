@@ -1,5 +1,5 @@
 const assert = require('assert/strict');
-const { buildQueryTaskBindings, selectQueryTaskBinding } = require('../../src/modules/ai/service/queryTaskBindings');
+const { buildQueryTaskBindings, selectQueryTaskBinding } = require('../../src/modules/ai/service/query/queryTaskBindings');
 const today = '2026-11-09';
 const original = "分别查询：6月份收入和支出月度汇总；最近三个月所有卡片逐卡逐月消费；11月1日至9日流动资产系统保存快照；11月1日至9日已登记工资流水。每部分保留各自日期范围与数量，不要混币，也别把工资记录当银行到账。给6月收入支出柱状图。";
 const expectScope = (task, subject, startDate, endDate) => {

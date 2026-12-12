@@ -1,9 +1,9 @@
-const { classifyCurrentTurn } = require('../../src/modules/ai/service/currentTurnIntent');
-const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryContext, finalizeQueryContext } = require('../../src/modules/ai/service/queryContext');
-const { selectTaskContext } = require('../../src/modules/ai/service/contextState');
-const { buildQueryTaskBindings } = require('../../src/modules/ai/service/queryTaskBindings');
-const { buildDatasetIntent } = require('../../src/modules/ai/service/queryDatasetIntent');
+const { classifyCurrentTurn } = require('../../src/modules/ai/service/conversation/currentTurnIntent');
+const { buildTaskContext, finalizeTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryContext, finalizeQueryContext } = require('../../src/modules/ai/service/query/queryContext');
+const { selectTaskContext } = require('../../src/modules/ai/service/conversation/contextState');
+const { buildQueryTaskBindings } = require('../../src/modules/ai/service/query/queryTaskBindings');
+const { buildDatasetIntent } = require('../../src/modules/ai/service/query/queryDatasetIntent');
 const today = '2026-11-12';
 const oldQuery = finalizeQueryContext(buildQueryContext({ message: '查9月收支，给我图表', today }),
   { status: 'succeeded', turnId: 'completed_query' });
@@ -180,4 +180,73 @@ test('quoted memory and tool examples cannot create auxiliary instructions', () 
 test('a business query about purchased tools is not an assistant capability question', () => {
   const message = '查询本月有哪些工具支出';
   expect(classifyCurrentTurn(message)).toMatchObject({ businessMessage: message, capabilityQuestion: false, businessSuppressed: false });
+});
+
+// ---- 追加180（S4b，负责人批准的唯一正则窄改）：裸数字+记账动词+方向词 → record 口径 ----
+describe('bare-number booking statements', () => {
+  const today = '2026-11-15';
+  const build = message => buildTaskContext({ message, today });
+  test('the confirmed mixed batch without units classifies as record', () => {
+    expect(build('登记额外支出 2.68 和平台奖金 364.82。')).toMatchObject({ mode: 'record', subject: 'finance' });
+    expect(build('帮我登记话费支出 30')).toMatchObject({ mode: 'record' });
+    expect(build('录入收入 364.82')).toMatchObject({ mode: 'record' });
+    expect(build('记下买菜花 15')).toMatchObject({ mode: 'record' });
+  });
+  test.each([
+    ['登记一下张三的手机号 13912345678', 'no direction word near a bare number'],
+    ['登记我的银行卡尾号 3082', 'account tail label is not an amount'],
+    ['登记 2026-11-15 生日聚会', 'date numeral never becomes an amount'],
+    ['登记一下这个月花了多少钱', 'query wording stays query/chat'],
+  ])('%s stays outside record: %s', message => {
+    expect(build(message)?.mode).not.toBe('record');
+  });
+  test('unit-bearing statements keep their existing classification', () => {
+    expect(build('买菜花了 36.8 元')).toMatchObject({ mode: 'record' });
+  });
+});
+
+// ---- 追加180（S5b 修复④）：服务器自问自答——awaiting_selection 下的裸肯定答复通过语义门 ----
+describe('bare affirmative reply after server question', () => {
+  const { bareAffirmativeReply, resolveSemanticInterpretation } = require('../../src/modules/ai/service/business/semanticTaskPolicy');
+  const crypto = require('crypto');
+  const NOW2 = Date.parse('2026-11-15T04:00:00Z');
+  const budgetTurn = '「2026-11 测试出游-购物预算」：用途「买」，HKD1500，周期月，起始日2026-11-20。';
+  const fieldQuotes = () => Object.fromEntries([['title', { sourceTurn: 0, quote: '2026-11 测试出游-购物预算' }],
+    ['budgetType', { sourceTurn: 0, quote: '用途「买」' }], ['budgetAmount', { sourceTurn: 0, quote: 'HKD1500' }],
+    ['cycle', { sourceTurn: 0, quote: '周期月' }], ['planDate', { sourceTurn: 0, quote: '起始日2026-11-20' }]]);
+  const sharedIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const makeContext = (turns, currentTurn) => { const ids = turns.map((_, index) => sharedIds[index]);
+    return { userId: 'bare-affirmative-owner', conversationId: crypto.randomUUID(), requestId: ids[currentTurn], userTurns: turns,
+      userTurnIds: ids, userTurnDates: turns.map(() => '2026-11-15'), currentTurn, sentAt: NOW2, previousState: null,
+      businessPolicy: { enabled: true, domains: ['budget'], actions: ['budget.create'] } }; };
+  const seedTask = () => ({ kind: 'budget.create', action: 'prepare',
+    fields: { title: '2026-11 测试出游-购物预算', budgetType: '买', budgetAmount: '1500', cycle: '月', planDate: '2026-11-20' },
+    requestEvidence: { sourceTurn: 0, quote: budgetTurn }, fieldEvidence: fieldQuotes(),
+    currency: { source: 'HKD', basis: 'native' }, alternatives: [] });
+
+  test.each(['是', '是的', '好的', '嗯', '确认', '可以', '行', '对', 'OK', '好。'])('%s is a bare affirmative', text => {
+    expect(bareAffirmativeReply(text)).toBe(true);
+  });
+  test.each(['不要', '不是', '按港币登记', '确认一下金额', '', '好的，但是改成人民币口径再说'])('%s is not', text => {
+    expect(bareAffirmativeReply(text)).toBe(false);
+  });
+  test('awaiting_selection policy accepts a bare affirmative decision and selects CNY basis', () => {
+    const seedContext = makeContext([budgetTurn], 0);
+    const seed = resolveSemanticInterpretation({ version: 1, tasks: [seedTask()] }, seedContext);
+    expect(seed.decisions[0].task.bookingPolicy.decisionStatus).toBe('awaiting_selection');
+    const confirmContext = { ...makeContext([budgetTurn, '是'], 1), conversationId: seedContext.conversationId, previousState: seed.state };
+    const confirmation = resolveSemanticInterpretation({ version: 1, tasks: [{ kind: 'budget.create', action: 'prepare',
+      taskRef: { taskId: seed.state.tasks[0].taskId, itemId: seed.state.tasks[0].itemId, revision: seed.state.tasks[0].revision },
+      fields: {}, requestEvidence: { sourceTurn: 1, quote: '是' }, fieldEvidence: {},
+      currency: { source: 'HKD', basis: 'CNY', decisionEvidence: { sourceTurn: 1, quote: '是' }, noteEvidence: null }, alternatives: [] }] }, confirmContext);
+    expect(confirmation.decisions[0].task.bookingPolicy.decisionStatus).toBe('selected');
+    expect(confirmation.decisions[0].task.status).toBe('pending');
+  });
+  test('without awaiting_selection a fabricated approval quote still fails policySource', () => {
+    const context = makeContext([budgetTurn], 0);
+    const interpretation = { version: 1, tasks: [{ ...seedTask(),
+      currency: { source: 'HKD', basis: 'CNY', decisionEvidence: { sourceTurn: 0, quote: 'HKD1500' }, noteEvidence: null } }] };
+    try { resolveSemanticInterpretation(interpretation, context); throw new Error('Expected rejection'); }
+    catch (error) { expect(error.validationDiagnostic.issues[0].rule).toBe('semantic.policySource'); }
+  });
 });

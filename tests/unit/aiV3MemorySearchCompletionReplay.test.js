@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Live DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Live DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
 const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
 const question='Search my saved memory for the literal text "English" and show me the matching original text.';
 function store(truncated=false){return {list:jest.fn(async()=>({files:[],warnings:[],totalBytes:0})),search:jest.fn(async()=>({matches:[{path:'preferences.md',line:2,text:'I prefer English and red.',textTruncated:truncated}],count:1,truncated:false,warnings:[]})),read:jest.fn(()=>{throw Error('Unexpected whole-file read');}),write:jest.fn(()=>{throw Error('Unexpected write');})};}
@@ -20,5 +20,5 @@ test('a clipped matching line keeps the ordinary follow-up tool stage open',asyn
 });
 test('a pure search does not execute a provider-selected unrelated memory write',async()=>{
  const memoryStore=store();const f=fixture([calls('memory_write',{})],{memoryStore});
- await expect(f.send(question)).rejects.toMatchObject({code:'AI_TOOL_DENIED'});expect(memoryStore.write).not.toHaveBeenCalled();
+ await expect(f.send(question)).rejects.toMatchObject({code:'AI_VALIDATION_EXHAUSTED'});expect(memoryStore.write).not.toHaveBeenCalled();
 });

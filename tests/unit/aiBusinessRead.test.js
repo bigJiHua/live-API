@@ -1,12 +1,14 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
 const mysql = require('mysql2/promise');
-const { createBusinessReadRepository, validateScope, decimalString, nextRepaymentDate, expirationMonth, budgetKeywords, savedTimestamp, DOMAINS } = require('../../src/modules/ai/service/businessRead');
+const { createBusinessReadRepository, validateScope, decimalString, nextRepaymentDate, expirationMonth, budgetKeywords, savedTimestamp, DOMAINS } = require('../../src/modules/ai/service/business/businessRead');
 const { tablesRead, CANDIDATE_SOURCE_TABLES } = require('../helpers/sqlTables');
 
 // Candidate reads are contract-checked on table references, not SQL keywords:
 // FROM and JOIN (and subqueries) all count; columns, aliases and literals cannot.
+// 2026-11-22 数据策略：银行筛选要先读银行分类（bus_category type='bank'）拿到标准 bank_id，
+// 因此同一组内允许多次读同一张已授权表——契约比较的是「触碰了哪些表」，不是读了几次。
 const executedTables = calls => calls.flatMap(([{ sql }]) => tablesRead(sql));
-const onlyCandidateTables = (calls, group) => expect(executedTables(calls)).toEqual(CANDIDATE_SOURCE_TABLES[group]);
+const onlyCandidateTables = (calls, group) => expect([...new Set(executedTables(calls))].sort()).toEqual(CANDIDATE_SOURCE_TABLES[group]);
 
 const now = () => new Date('2026-11-06T04:00:00Z');
 const scope = { domains: ['finance'], startDate: '2026-11-01', endDate: '2026-11-06' };
@@ -31,7 +33,8 @@ test('all ten domains use fixed owner-bound SELECTs in one independent read-only
     expect(sql).toMatch(/user_id = \?/);
     expect(sql).not.toContain('owner-123');
     // A 1-4 digit tail may appear only inside the server-built display name
-    // (TRIM(CONCAT(...))); the raw column must never be projected as a field.
+    // (TRIM(CONCAT(...))) or as the REGEXP-guarded tail field; the raw column
+    // must never be projected directly.
     expect(sql).not.toMatch(/SELECT\s+\*|\blast4_no\s+AS\b|full_?card_?no|card_?no|card_bin|fund_account|trade_account|\bINSERT\b|\bUPDATE\b|\bDELETE\b|CALL\s|FOR UPDATE/i);
     expect(params[0]).toBe('owner-123');
     expect(timeout).toBe(5000);
@@ -92,6 +95,22 @@ test('all-unvalued sums and unknown currencies stay null, while incomplete card 
     rows: [expect.objectContaining({ amountCNY: null, unpricedCount: '2' })] });
 });
 
+test('卡片清单与账户余额用身份名（银行·卡类型·尾号），别名单独给出（2026-11-22 数据策略）', async () => {
+  const card = { cardId: 'c1', alias: '超惠真金', cardType: 'credit', type: 'credit', bankRef: 'b1',
+    bankName: '中国工商银行', tail: '6036' };
+  conn.execute.mockImplementation(async ({ sql }) => sql.includes('FROM card_base c LEFT JOIN account_balance')
+    ? [[{ ...card, balance: '10.00', currency: 'CNY', updatedAt: null }]]
+    : sql.includes('AS sourceSort') ? [[{ ...card, status: '正常', creditLimit: null, tempLimit: null,
+      billDay: null, repayDay: null, savedExpiration: null }]]
+    : [[]]);
+  const accounts = await createBusinessReadRepository({ dbConfig: {}, now }).query('owner', { ...scope, domains: ['account'] });
+  expect(accounts.datasets[0].rows[0]).toMatchObject({ name: '中国工商银行·信用卡·尾号6036', alias: '超惠真金',
+    cardTypeName: '信用卡', bankName: '中国工商银行', tail: '6036' });
+  expect(accounts.datasets[0].columns).toContainEqual({ key: 'alias', label: '别名', type: 'text' });
+  const cards = await createBusinessReadRepository({ dbConfig: {}, now }).query('owner', { ...scope, domains: ['card'] });
+  expect(cards.datasets[0].rows[0]).toMatchObject({ name: '中国工商银行·信用卡·尾号6036', alias: '超惠真金' });
+});
+
 test('saved timestamps normalize trusted time fields to calendar instants without interpreting phone-like values', async () => {
   const instant='2026-11-07T07:38:13.155Z', epoch=String(Date.parse(instant));
   expect(savedTimestamp(epoch)).toBe(instant);expect(savedTimestamp(instant)).toBe(instant);
@@ -99,11 +118,18 @@ test('saved timestamps normalize trusted time fields to calendar instants withou
   expect(savedTimestamp('2026-11-07T15:38:13.155+08:00')).toBe(instant);
   for(const invalid of [null,'','13800138000','2026-02-30 12:00:00','2026-11-07 25:00:00','not-a-time'])expect(savedTimestamp(invalid)).toBeNull();
   conn.execute.mockImplementation(async ({sql})=>sql.includes('FROM card_base c LEFT JOIN account_balance')?[[
-    {cardId:'saved-card',name:'合成账户',type:'debit',balance:'20.00',currency:'CNY',updatedAt:epoch},
-    {cardId:'unknown-card',name:'未知账户',type:'debit',balance:null,currency:null,updatedAt:null},
+    {cardId:'saved-card',name:'合成账户',type:'debit',balance:'20.00',currency:'CNY',updatedAt:epoch,bankName:'招商银行',tail:'6001'},
+    {cardId:'unknown-card',name:'未知账户',type:'debit',balance:null,currency:null,updatedAt:null,bankName:'未命名银行',tail:null},
   ]]:[[]]);
   const result=await createBusinessReadRepository({dbConfig:{},now}).query('owner',{...scope,domains:['account']});
   expect(result.datasets[0].rows[0].updatedAt).toBe(instant);expect(result.datasets[0].rows[1].updatedAt).toBeNull();
+  expect(result.datasets[0].rows[0]).toMatchObject({ bankName: '招商银行', tail: '6001' });
+  expect(result.datasets[0].rows[1]).toMatchObject({ bankName: '未命名银行', tail: null });
+  expect(result.datasets[0].columns).toContainEqual({ key: 'bankName', label: '银行', type: 'text' });
+  expect(result.datasets[0].columns).toContainEqual({ key: 'tail', label: '尾号', type: 'text' });
+  const balanceSql = conn.execute.mock.calls.find(([{ sql }]) => sql.includes('LEFT JOIN account_balance'))[0].sql;
+  expect(balanceSql).toContain("CASE WHEN c.last4_no REGEXP '^[0-9]{1,4}$' THEN c.last4_no ELSE NULL END AS tail");
+  expect(balanceSql).not.toMatch(/\blast4_no\s+AS\b/);
 });
 
 test('display rows stop at 100 and candidates cannot silently truncate', async () => {
@@ -113,8 +139,10 @@ test('display rows stop at 100 and candidates cannot silently truncate', async (
   expect(result.datasets[0].truncated).toBe(true);
   expect(result.datasets[0].rows).toHaveLength(100);
   expect(result.choices.fixedAssets).toHaveLength(100);
-  conn.execute.mockResolvedValue([Array.from({ length: 101 }, (_, i) => ({ id: `card-${i}` }))]);
+  conn.execute.mockResolvedValue([Array.from({ length: 1001 }, (_, i) => ({ id: `card-${i}` }))]);
   await expect(createBusinessReadRepository({ dbConfig: {}, now }).query('owner', scope)).rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
+  // 2026-11-23 审计：SQL 必须真的取 1001 行，否则 >1000 的判断在真实库永远不可达。
+  expect(conn.execute.mock.calls.some(([{ sql }]) => /FROM card_base c[\s\S]*LIMIT 1001/.test(sql))).toBe(true);
 });
 
 test('installment JSON projection removes card/flow IDs and does not execute expiration or entry', async () => {
@@ -141,25 +169,38 @@ test('fixed asset trash stays owner-bound and requires explicit restore/trash in
   const repo = createBusinessReadRepository({ dbConfig: {}, now });
   const live = await repo.query('owner', { ...scope, domains: ['fixedAsset'], message: '看看固定资产' });
   expect(live.choices.fixedAssets[0].status).toBe('using');
+  const liveSql = conn.execute.mock.calls.at(-1)[0].sql;
+  expect(liveSql).toContain('is_deleted = ?');
+  expect(conn.execute.mock.calls.at(-1)[1]).toEqual(['owner', 0]);
   const trash = await repo.query('owner', { ...scope, domains: ['fixedAsset'], message: '从回收站恢复电脑' });
   expect(trash.choices.fixedAssets[0].status).toBe('回收站');
   const last = conn.execute.mock.calls.at(-1);
   expect(last[1]).toEqual(['owner', 1]);
-  expect(last[0].sql).toContain('is_deleted IN (0, ?)');
+  // 2026-11-15（域6 复现）：回收站意图改为「只返回回收站里的记录」；原来在用与回收站混在一起返回，
+  // 用户看到的是「功能未知」。移入回收站的操作仍只看在用资产（被删对象必须是在用资产）。
+  expect(last[0].sql).toContain('is_deleted = ?');
   expect(trash.datasets[0].columns).toContainEqual({ key: 'isDeleted', label: '在回收站', type: 'number' });
+  const move = await repo.query('owner', { ...scope, domains: ['fixedAsset'], message: '将电脑列入固定资产回收站' });
+  expect(conn.execute.mock.calls.at(-1)[1]).toEqual(['owner', 0]);
+  expect(move.choices.fixedAssets[0].status).toBe('using');
+  await repo.query('owner', { ...scope, domains: ['fixedAsset'], message: '所有固定资产，包括回收站的' });
+  const both = conn.execute.mock.calls.at(-1);
+  expect(both[0].sql).toContain('is_deleted IN (0, 1)');
+  expect(both[1]).toEqual(['owner']);
 });
 
 test('card monthly consumption reads owner-bound ledger, never bill amounts, and only narrows a unique explicit alias', async () => {
   conn.execute.mockImplementation(async ({ sql }) => {
     if (sql.includes("status = '正常'")) return [[{ id: 'life-card', name: '生活卡', type: 'credit' }]];
     if (sql.includes('GROUP_CONCAT')) return [[{ cardId: 'life-card', name: '生活卡', month: '2026-11', currency: 'CNY',
-      amountCNY: '39.9100', count: 2, unpricedCount: '1', sourceCurrencies: 'CNY,USD' }]];
+      amountCNY: '39.9100', count: 2, unpricedCount: '1', sourceCurrencies: 'CNY,USD', bankName: '招商银行', tail: '6001' }]];
     return [[]];
   });
   const result = await createBusinessReadRepository({ dbConfig: {}, now }).query('owner', { ...scope, domains: ['card'], message: '生活卡最近消费' });
-  expect(result.datasets.find(d => d.datasetId === 'card-monthlyConsumption').rows[0]).toMatchObject({ amountCNY: '39.91', currency: 'CNY', unpricedCount: '1' });
+  expect(result.datasets.find(d => d.datasetId === 'card-monthlyConsumption').rows[0]).toMatchObject({ amountCNY: '39.91', currency: 'CNY', unpricedCount: '1', bankName: '招商银行', tail: '6001' });
   const [{ sql }, params] = conn.execute.mock.calls.find(([{ sql }]) => sql.includes('GROUP_CONCAT'));
   expect(sql).toContain('FROM account a JOIN card_base');
+  expect(sql).toContain("CASE WHEN c.last4_no REGEXP '^[0-9]{1,4}$' THEN c.last4_no ELSE NULL END AS tail");
   expect(sql).not.toContain('card_bill');
   expect(sql).toContain('a.direction = 0');
   expect(sql).toContain("a.category_id <> 'CATEGORY_REPAY'");
@@ -177,11 +218,13 @@ test('card expiration and next configured repayment dates use pure calendar fiel
   expect(nextRepaymentDate(5, '2026-12-06')).toBe('2027-01-05');
   expect(nextRepaymentDate(0, '2026-11-06')).toBeNull();
   conn.execute.mockImplementation(async ({ sql }) => sql.includes('expire_date AS savedExpiration')
-    ? [[{ cardId: 'credit', name: '卡', type: 'credit', repayDay: 5, savedExpiration: '2028-02' },
-      { cardId: 'debit', name: '储蓄卡', type: 'debit', repayDay: 5, savedExpiration: '' }]] : [[]]);
+    ? [[{ cardId: 'credit', name: '卡', type: 'credit', repayDay: 5, savedExpiration: '2028-02', bankName: '招商银行', tail: '6001' },
+      { cardId: 'debit', name: '储蓄卡', type: 'debit', repayDay: 5, savedExpiration: '', bankName: '工商银行', tail: '0001' }]] : [[]]);
   const result = await createBusinessReadRepository({ dbConfig: {}, now }).query('owner', { ...scope, domains: ['card'] });
-  expect(result.datasets[0].rows[0]).toMatchObject({ expirationMonth: '2028-02', nextRepayDate: '2026-12-05' });
+  expect(result.datasets[0].rows[0]).toMatchObject({ expirationMonth: '2028-02', nextRepayDate: '2026-12-05', bankName: '招商银行', tail: '6001' });
   expect(result.datasets[0].rows[1].nextRepayDate).toBeNull();
+  expect(result.datasets[0].columns).toContainEqual({ key: 'bankName', label: '银行', type: 'text' });
+  expect(result.datasets[0].columns).toContainEqual({ key: 'tail', label: '尾号', type: 'text' });
   expect(result.datasets[0].userPolicy).toContain('不代表有欠款');
   expect(result.datasets[0].policy).not.toContain('不代表有欠款');
 });
@@ -226,7 +269,7 @@ test('same-day asset comparison refuses inferred CNY differences when total tabl
 });
 
 // F1: one shared naming rule for every AI account/card surface.
-const { cardDisplayName, cardNameSql, cardBankJoin, isAnonymousCardName, dedupeCardNames } = require('../../src/modules/ai/service/cardNames');
+const { cardDisplayName, cardNameSql, cardBankJoin, isAnonymousCardName, dedupeCardNames } = require('../../src/modules/ai/service/business/cardNames');
 test('card display fallback is alias, otherwise bank name plus last4, never a shared placeholder', () => {
   expect(cardDisplayName('工资卡', '招商银行', '7476')).toBe('工资卡');
   expect(cardDisplayName('', '招商银行', '7476')).toBe('招商银行 7476');
@@ -439,27 +482,61 @@ test('card candidates filter by bank, type and name in SQL before the 101-row ca
     type: 'debit', cardType: 'debit', bankName: '建设银行' }));
   const target = { id: 'target', name: '工资卡', type: 'credit', cardType: 'credit', bankName: '工商银行' };
   const db = executor((sql, params) => {
+    // 2026-11-22 数据策略：银行筛选先读银行分类拿标准 bank_id（库里存「中国工商银行」，
+    // 用户说「工行」也要命中），再按 bank_id IN 过滤。
+    if (sql.includes('FROM bus_category') && sql.includes("type = 'bank'"))
+      return [{ id: 'bank-icbc', name: '中国工商银行' }];
     if (!sql.includes('FROM card_base c')) return [];
-    return sql.includes('c.card_type = ?') && sql.includes('bank.name IN (') && sql.includes('INSTR(LOWER(')
-      && params.includes('credit') && params.includes('工商银行') && params.includes('中国工商银行')
+    return sql.includes('c.card_type = ?') && sql.includes('c.bank_id IN (') && sql.includes('INSTR(LOWER(')
+      && params.includes('credit') && params.includes('bank-icbc')
       && params.includes('工资') ? [target] : others;
   });
   const result = await createBusinessReadRepository({ executor: db, now }).query('owner', {
     ...scope, domains: ['finance'], group: 'cards', bankName: '工行', cardType: 'credit', filter: '工资', limit: 10, candidateOnly: true });
-  expect(result.choices.cards).toEqual([target]);
+  expect(result.choices.cards).toMatchObject([{ ref: 'target', id: 'target', name: '工资卡', bankName: '工商银行',
+    cardType: 'credit', cardTypeName: '信用卡' }]);
   onlyCandidateTables(db.execute.mock.calls, 'cards');
   const [{ sql }, params] = db.execute.mock.calls.find(([{ sql }]) => sql.includes('FROM card_base c'));
   expect(sql).toContain('AND c.card_type = ?');
-  expect(sql).toContain('AND bank.name IN (');
+  expect(sql).toContain('AND c.bank_id IN (');
   expect(sql).toContain('INSTR(LOWER(');
-  expect(params).toEqual(['owner', 'credit', '工商银行', '工行', '中国工商银行', '工资']);
+  // filter 同时匹配卡名 / 别名 / 尾号（尾号是主识别依据，必须能被 filter 命中）
+  expect(params).toEqual(['owner', 'credit', 'bank-icbc', '工资', '工资', '工资']);
 });
 
-test('more than one hundred target categories still raise the candidate cap error', async () => {
-  const categories = Array.from({ length: 101 }, (_, i) => ({ id: `cat-${i}`, name: `分类${i}`, type: 'expense' }));
+test('card candidates: 银行名按归一口径命中库里标准名（用户说工商银行/工行，库里存中国工商银行）', async () => {
+  const db = executor((sql, params) => {
+    if (sql.includes('FROM bus_category') && sql.includes("type = 'bank'"))
+      return [{ id: 'bank-icbc', name: '中国工商银行' }];
+    if (!sql.includes('FROM card_base c')) return [];
+    return sql.includes('c.bank_id IN (') && params.includes('bank-icbc')
+      ? [{ id: 'target', name: '超惠真金', type: 'credit', cardType: 'credit', bankName: '中国工商银行', bank_id: 'bank-icbc' }] : [];
+  });
+  const result = await createBusinessReadRepository({ executor: db, now }).query('owner', {
+    ...scope, domains: ['finance'], group: 'cards', bankName: '工商银行', limit: 10, candidateOnly: true });
+  expect(result.choices.cards).toMatchObject([{ ref: 'target', bankRef: 'bank-icbc', bankName: '中国工商银行' }]);
+  const [{ sql }, params] = db.execute.mock.calls.find(([{ sql }]) => sql.includes('FROM card_base c'));
+  expect(sql).toContain('AND c.bank_id IN (');
+  expect(params).toEqual(['owner', 'bank-icbc']);
+});
+
+test('dictionary candidates are exempt from the row window while card rows keep it', async () => {
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: `cat-${i}`, name: `分类${i}`, type: 'expense' }));
+  const db = executor(sql => sql.includes('FROM bus_category') ? many : []);
+  const result = await createBusinessReadRepository({ executor: db, now }).query('owner', {
+    ...scope, domains: ['finance'], group: 'categories', direction: 'expense', candidateOnly: true });
+  // LIMIT 白名单：字典类数据（分类/银行/卡类型）完整给出，不因行数报错
+  expect(result.choices.categories).toHaveLength(200);
+  onlyCandidateTables(db.execute.mock.calls, 'categories');
+});
+
+test('more than five hundred target categories still raise the candidate cap error', async () => {
+  const categories = Array.from({ length: 502 }, (_, i) => ({ id: `cat-${i}`, name: `分类${i}`, type: 'expense' }));
   const db = executor(sql => sql.includes('FROM bus_category') ? categories : []);
   await expect(createBusinessReadRepository({ executor: db, now }).query('owner', {
     ...scope, domains: ['finance'], group: 'categories', direction: 'expense', candidateOnly: true }))
     .rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE', status: 400 });
+  // SQL 取 502 行才能在真实库发现「第 502 条」；LIMIT 501 时 >500 的判断永远不成立。
+  expect(db.execute.mock.calls.some(([{ sql }]) => /FROM bus_category[\s\S]*LIMIT 502/.test(sql))).toBe(true);
   onlyCandidateTables(db.execute.mock.calls, 'categories');
 });

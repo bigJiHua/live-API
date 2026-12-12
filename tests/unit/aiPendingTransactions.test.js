@@ -1,11 +1,58 @@
 jest.mock('../../src/common/config/db', () => ({ execute: () => { throw new Error('Public DB forbidden'); } }));
 const { buildPendingTransactionContext, sanitizePendingTransactionContext, clearPendingTransactionContext,
   carryPendingTransactionSources, isExplicitSelectedAccount, readPendingTransactionTask, summarizePendingTransactionTask,
-  pinPendingTransactionSupplement, TTL_MS } = require('../../src/modules/ai/service/pendingTransactions');
+  pinPendingTransactionSupplement, resolvePendingItemIndex, TTL_MS } = require('../../src/modules/ai/service/business/pendingTransactions');
 const conversationId = '052af9f1-7519-446a-9130-6669c2b685ce';
 const turnId = '9fb89be8-4fb7-43b4-a3b7-e57951027bb5';
 const now = new Date('2026-11-08T12:54:06Z').getTime();
 const original = '今晚买菜花了30.82元，然后买鸭肉花了20.40元，然后超市生活物品花了123.60元，都是用的农业银行卡付的';
+
+function missingAmountContext() {
+  const text = '中午吃了一份麻辣烫，用招商银行卡付的。';
+  return buildPendingTransactionContext({ conversationId, turnId, now, userTurns: [text], userTurnDates: ['2026-11-08'],
+    transactions: [{ fields: { direction: 0, amount: null, currency: 'CNY', transDate: '2026-11-08', remark: '麻辣烫', payMethod: '银行卡' },
+      evidence: { sourceTurn: 0, quote: text }, missingFields: ['金额', '账户'] }] });
+}
+test('a missing amount persists only with a verbatim transaction source and an explicit missing amount', () => {  const pending = missingAmountContext(); expect(pending.items[0].fields.amount).toBeNull();
+  expect(readPendingTransactionTask(pending, { conversationId, now }).items[0].missingFields).toEqual(['金额', '账户']);
+  const invalidQuote = structuredClone(pending); invalidQuote.items[0].evidence.quote = '伪造的麻辣烫';
+  expect(sanitizePendingTransactionContext(invalidQuote, { conversationId, now })).toBeNull();
+  const missingMarker = structuredClone(pending); missingMarker.items[0].missingFields = ['账户'];
+  expect(sanitizePendingTransactionContext(missingMarker, { conversationId, now })).toBeNull();
+  const duplicate = structuredClone(pending); duplicate.items.push(structuredClone(duplicate.items[0]));
+  expect(sanitizePendingTransactionContext(duplicate, { conversationId, now })).toBeNull();
+});
+
+// 2026-11-22（负责人指示"补充必须绑定到指定的那一笔"）：解析用户对某笔待补交易的明确指认；
+// 指认不出来就返回 null —— 服务器不猜，交模型问一次。
+test('pending item target resolves from an explicit index, an ordinal, a letter or the remark', () => {
+  const text = '今晚买菜花了30.82元，然后买鸭肉花了20.40元，都是用的农业银行卡付的';
+  const pending = buildPendingTransactionContext({ conversationId, turnId, now, userTurns: [text], userTurnDates: ['2026-11-08'],
+    transactions: [
+      { fields: { direction: 0, amount: '30.82', currency: 'CNY', transDate: '2026-11-08', remark: '买菜', payMethod: '银行卡' },
+        evidence: { sourceTurn: 0, quote: text }, missingFields: ['账户'] },
+      { fields: { direction: 0, amount: '20.40', currency: 'CNY', transDate: '2026-11-08', remark: '买鸭肉', payMethod: '银行卡' },
+        evidence: { sourceTurn: 0, quote: text }, missingFields: ['账户'] }] });
+  expect(pending.items).toHaveLength(2);
+  expect(resolvePendingItemIndex(pending, '用招行卡', 1)).toBe(1);      // ① 前端点了某笔
+  expect(resolvePendingItemIndex(pending, '用招行卡', 5)).toBeNull();  // 越界不猜
+  expect(resolvePendingItemIndex(pending, '第2笔用招行卡')).toBe(1);    // ② 序数
+  expect(resolvePendingItemIndex(pending, '第三笔用招行卡')).toBeNull();
+  expect(resolvePendingItemIndex(pending, 'A支出用招行卡')).toBe(0);    // ③ 字母 + 方向
+  expect(resolvePendingItemIndex(pending, 'B支出用招行卡')).toBe(1);
+  expect(resolvePendingItemIndex(pending, '买菜那笔用招行卡')).toBe(0);  // ④ 备注
+  expect(resolvePendingItemIndex(pending, '买鸭肉那笔用招行卡')).toBe(1);
+  expect(resolvePendingItemIndex(pending, '用招行卡')).toBeNull();      // 指认不出来 → 不猜
+});
+
+test('a specific historical confirmation is inspectable but never automatically carried into a later reply', () => {
+  const pending = missingAmountContext(); pending.status = 'awaiting_confirmation'; pending.items[0].missingFields.push('续接确认');
+  expect(readPendingTransactionTask(pending, { conversationId, now }).status).toBe('awaiting_confirmation');
+  expect(sanitizePendingTransactionContext(pending, { conversationId, now })).toBeNull();
+  expect(carryPendingTransactionSources({ context: pending, conversationId, now, userTurns: ['信用卡'], userTurnDates: ['2026-11-08'] }).pendingTransactions).toBeNull();
+  pending.status = 'awaiting_input';
+  expect(sanitizePendingTransactionContext(pending, { conversationId, now })).toBeNull();
+});
 function fixture() {
   return buildPendingTransactionContext({ conversationId, turnId, now,
     userTurns: ['晚上好啊', '这个月是几月份', original], userTurnDates: ['2026-11-08', '2026-11-08', '2026-11-08'],

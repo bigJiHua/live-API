@@ -1,4 +1,4 @@
-const { pinCardBillChartAxis: pin, explicitCardAxis } = require('../../src/modules/ai/service/queryCardBillChartIntent');
+const { pinCardBillChartAxis: pin, explicitCardAxis } = require('../../src/modules/ai/service/prose/queryCardBillChartIntent');
 const capture = require('../fixtures/aiCardBillChartPaidRegression.json');
 const setup = () => ({ chart: structuredClone(capture.chart), dataset: structuredClone(capture.dataset),
   options: { message: capture.message, tasks: [structuredClone(capture.input.taskContext)] } });

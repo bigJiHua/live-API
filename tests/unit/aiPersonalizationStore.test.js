@@ -1,23 +1,23 @@
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createPersonalizationStore } = require('../../src/modules/ai/service/personalizationStore');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
-const { createMemoryManagementService } = require('../../src/modules/ai/service/memoryManagement');
+const { createPersonalizationStore } = require('../../src/modules/ai/service/memory/personalizationStore');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
+const { createMemoryManagementService } = require('../../src/modules/ai/service/memory/memoryManagement');
 
 let root, store, memory, management;
 const clock = () => new Date('2026-11-12T08:00:00.000Z');
 const item = (extra = {}) => ({ id: 'profile_test', category: 'communication', text: '回答简洁。', origin: 'ai',
   confirmed: false, evidence: [{ quote: '请回答简洁。' }], ...extra });
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-personalization-test-'));
+  root = await fs.mkdtemp(path.join(tempRoot, 'ai-personalization-test-'));
   store = createPersonalizationStore({ root: path.join(root, 'personalization'), now: clock });
   memory = createMemoryStore({ root: path.join(root, 'memory'), now: clock });
   management = createMemoryManagementService({ personalizationStore: store, memoryStore: memory, now: clock });
 });
 afterEach(async () => {
-  if (path.dirname(path.resolve(root)) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('ai-personalization-test-')) throw new Error('Unsafe cleanup');
+  if (path.dirname(path.resolve(root)) !== path.resolve(tempRoot) || !path.basename(root).startsWith('ai-personalization-test-')) throw new Error('Unsafe cleanup');
   await fs.rm(root, { recursive: true, force: true });
 });
 

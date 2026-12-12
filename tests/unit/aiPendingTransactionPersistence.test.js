@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(), getConnection: jest.fn() }));
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { buildPendingTransactionContext, clearPendingTransactionContext, TTL_MS } = require('../../src/modules/ai/service/pendingTransactions');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { buildPendingTransactionContext, clearPendingTransactionContext, TTL_MS } = require('../../src/modules/ai/service/business/pendingTransactions');
 const recorded = require('../helpers/aiAmountFailureRecorded.json');
 const conversationId = '11111111-1111-4111-8111-111111111111';
 const turnId = '22222222-2222-4222-8222-222222222222';

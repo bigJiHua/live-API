@@ -1,4 +1,6 @@
+const { cacheDirectory } = require('./tests/helpers/testPaths');
 module.exports = {
+  cacheDirectory,
   testEnvironment: 'node',
   coverageDirectory: 'coverage',
   collectCoverageFrom: [

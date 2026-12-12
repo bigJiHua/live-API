@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live DB forbidden'); }), getConnection: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
 const { fixture, id, calls } = require('../fixtures/aiV3MemoryFixture');
-const { createReasoningRound, verifiedReasoningEvents } = require('../../src/modules/ai/service/verifiedReasoning');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
+const { createReasoningRound, verifiedReasoningEvents } = require('../../src/modules/ai/service/conversation/verifiedReasoning');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
 function send(f, events, message = '你好') {
   return f.service.chat('owner', { requestId: id(), conversationId: f.conversationId, mode: 'analysis', message, consent: true },
     (event, data) => events.push({ event, data }));
@@ -35,7 +35,7 @@ test('a rejected final answer never publishes earlier reasoning', async () => {
     onDelta({ type: 'reasoning', text: '我在分析。' }); return { role: 'assistant', content: '我已经帮你完成入账。' };
   };
   const f = fixture([providerRound, providerRound]), events = [];
-  await expect(send(f, events)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
+  await expect(send(f, events)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(events.filter(item => item.event === 'reasoning')).toEqual([]);
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });

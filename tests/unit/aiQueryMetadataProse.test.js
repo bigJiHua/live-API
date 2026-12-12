@@ -2,9 +2,9 @@ jest.mock('../../src/common/config/db', () => ({
   execute: jest.fn(() => { throw Error('metadata prose tests must not query the database'); }),
   getConnection: jest.fn(() => { throw Error('metadata prose tests must not open a connection'); }),
 }));
-const { normalizeQueryMetadataProse } = require('../../src/modules/ai/service/queryMetadataProse');
-const { readableQueryProse, queryCoverageProse } = require('../../src/modules/ai/service/queryCoverageProse');
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { normalizeQueryMetadataProse } = require('../../src/modules/ai/service/query/queryMetadataProse');
+const { readableQueryProse, queryCoverageProse } = require('../../src/modules/ai/service/query/queryCoverageProse');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 const db = require('../../src/common/config/db');
 const scope = {startDate: '2026-06-01', endDate: '2026-06-30'};
 const monthly = {datasetId: 'finance-monthly', domain: 'finance', title: '收支月度趋势',

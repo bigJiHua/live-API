@@ -123,7 +123,7 @@ async function runCase(caseDef) {
       try { payload = JSON.parse(latestProvider?.response_payload || 'null'); } catch (_) {}
       const content = payload?.message?.content || payload?.choices?.[0]?.message?.content || payload?.content || '';
       const calls = payload?.message?.tool_calls || payload?.choices?.[0]?.message?.tool_calls || payload?.tool_calls || [];
-      const policy = require('../../src/modules/ai/service/egressPolicy').createEgressPolicy({ userId: TEST_USER, knownIds: [conversationId] });
+      const policy = require('../../src/modules/ai/service/core/egressPolicy').createEgressPolicy({ userId: TEST_USER, knownIds: [conversationId] });
       failureEvidence = { phases: [...new Set(audits.map(row => row.phase))],
         codes: [...new Set(audits.map(row => row.error_code).filter(Boolean))],
         lastProviderText: policy.scrub(content).slice(0, 2000),
@@ -159,7 +159,7 @@ afterAll(async () => {
   if (process.env.AI_EVAL_LIVE !== '1') return;
   try {
   if (results.length) {
-  const stamp = liveDates(require('../../src/modules/ai/service/validation').todayShanghai()).today;
+  const stamp = liveDates(require('../../src/modules/ai/service/business/validation').todayShanghai()).today;
   const model = (profile?.model || 'unknown').replace(/[^\w.-]/g, '_');
   const reportDirectory = path.resolve(__dirname, '../../../temp/api-logs-archive/ai-eval', stamp);
   fs.mkdirSync(reportDirectory, { recursive: true });
@@ -216,7 +216,7 @@ beforeAll(async () => {
     if (fileEnv[key] !== undefined) process.env[key] = fileEnv[key];
   // buildServer 的 env 是 process.env；providerEnv 保留站点 AI_SEARCH_* 槽位。
   // 先校验搜索配置，避免配置无效时已经重建隔离库或开始付费模型调用。
-  searchEnabled = Boolean(require('../../src/modules/ai/service/config').getConfig({ ...process.env, AI_MODE: 'disabled' }).searchEnabled);
+  searchEnabled = Boolean(require('../../src/modules/ai/service/core/config').getConfig({ ...process.env, AI_MODE: 'disabled' }).searchEnabled);
   const admin = await mysql.createConnection({ host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER || 'root', password: process.env.DB_PASSWORD || '' });
   let source;

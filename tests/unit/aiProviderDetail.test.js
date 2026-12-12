@@ -1,8 +1,8 @@
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 const axios = require('axios');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { sanitizeProviderDetail } = require('../../src/modules/ai/service/providerDetail');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { sanitizeProviderDetail } = require('../../src/modules/ai/service/core/providerDetail');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
 const config = { baseUrl: 'https://provider.invalid/v1', apiKey: 'private-fixture-key', model: 'fixture-model', providerTimeoutMs: 60000 };
 

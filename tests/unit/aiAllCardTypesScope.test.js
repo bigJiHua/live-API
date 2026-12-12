@@ -1,9 +1,9 @@
 // Real V3 orchestration with malicious model narrowing; no live DB/provider.
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const publicDb=require('../../src/common/config/db');
-const {deepseekChat}=require('../../src/modules/ai/service/deepseek');
-const {buildTaskContext,sanitizeTaskContext,finalizeTaskContext}=require('../../src/modules/ai/service/taskContext');
+const {deepseekChat}=require('../../src/modules/ai/service/core/deepseek');
+const {buildTaskContext,sanitizeTaskContext,finalizeTaskContext}=require('../../src/modules/ai/service/conversation/taskContext');
 const {fixture,final,calls,now}=require('../fixtures/aiV3MemoryFixture');
 const build=(message,previous)=>buildTaskContext({message,today:'2026-11-08',previous});
 const taskInput=messages=>JSON.parse(messages.find(item=>item.role==='user'&&item.content.startsWith('TASK_INPUT:\n')).content.slice('TASK_INPUT:\n'.length));

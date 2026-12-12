@@ -3,8 +3,8 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { createLiveReasoning } = require('../../src/modules/ai/service/liveReasoning');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
+const { createLiveReasoning } = require('../../src/modules/ai/service/conversation/liveReasoning');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
 const { fixture, id } = require('../fixtures/aiV3MemoryFixture');
 
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -160,7 +160,7 @@ test.each([
   ['rejected final answer', (_config, _messages, _tools, _options, onDelta) => {
     onDelta({ type: 'reasoning', text: '我打算核对输入。' });
     return { role: 'assistant', content: '我已经帮你完成入账。' };
-  }, 'AI_RESULT_CLAIM_MISMATCH'],
+  }, 'AI_VALIDATION_EXHAUSTED'],
   ['cancelled provider', (_config, _messages, _tools, _options, onDelta) => {
     onDelta({ type: 'reasoning', text: '我打算核对输入。' });
     throw Object.assign(new Error('cancelled'), { code: 'AI_REQUEST_CANCELLED' });

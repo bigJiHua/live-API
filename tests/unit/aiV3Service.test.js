@@ -1,11 +1,15 @@
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：本套件锁定 V3 六层门/证据纠正链/预算/fund
+// evidence 等核心机制；其带金额记账原话现由 V4 管道接管（V4 轮无门无循环）。套件级关闭短路
+// 锁定 V3 回归（剔除并行在途基线后实锁）；V4 行为独立锁定在 aiV4ChatCapture。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
 const crypto = require('crypto');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/v3Evidence');
-const { validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/v3Schema');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/queryContext');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/claims/v3Evidence');
+const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/orchestration/v3Schema');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/query/queryContext');
 const id = () => crypto.randomUUID();
 const now = () => new Date('2026-11-07T04:00:00Z');
 const final = output => ({ role: 'assistant', content: JSON.stringify({ answer: '请核对', proposal: null, ...output }) });
@@ -56,7 +60,7 @@ function fixture(responses = [final({ answer: '你好' })]) {
   const repository = { query: jest.fn(async (_, scope) => ({ ...raw, scope })) };
   const previews = createPreviewStore({ executor, now: () => now().getTime() });
   const grants = { requireCoverage: jest.fn() }, proposals = { create: jest.fn(async (_, input, connection) => ({ id: id(), ...input, check: undefined, status: 'pending', version: 1, connection })), get: jest.fn() };
-  const provider = jest.fn(async (...args) => { const response = scriptedResponses[provider.mock.calls.length - 1]; return typeof response === 'function' ? response(...args) : response; });
+  const provider = jest.fn(async (...args) => { const response = scriptedResponses[provider.mock.calls.length - 1] ?? responses.at(-1); return typeof response === 'function' ? response(...args) : response; });
   const legacy = { getRuntime: () => state, prepareTransactionProposal: jest.fn(async (_, fields, metadata) => ({ preparedDraft: { ...fields, ...metadata } })),
     persistTransactionBatch: jest.fn(async (_, items, options) => {
       const artifacts = items.map(item => ({ draft: { id: id(), ...item.preparedDraft, status: 'pending', version: 1 } }));
@@ -65,6 +69,7 @@ function fixture(responses = [final({ answer: '你好' })]) {
       await state.requestGuard.saveV3Recovery(conn, 'owner', options.budget.requestId, built.result); return built.result;
     }) };
   const service = createV3Service({ legacyService: legacy, businessService: {}, executor, repository, previews, proposals, provider, grants,
+    memoryStore: { list: async () => ({ files: [], warnings: [] }) },
     callLog: { record: entry => audits.push(entry) }, now });
   const send = (message = '今天去赵一鸣买了8.5的零食，微信账户支付', overrides = {}) => service.chat('owner', { requestId: id(), message, conversationId, consent: true, ...overrides });
   return { service, send, state, raw, repository, provider, executor, conn, legacy, grants, proposals, previewsById, audits, history, conversationId };
@@ -75,6 +80,290 @@ function transaction(messages, amount = '8.50') {
     accountRef: result.choices.cards[0].ref, categoryRef: result.choices.categories[0].ref, payMethod: '微信', remark: '赵一鸣零食' },
     evidence: { sourceTurn: 0, quote: '8.5' } } });
 }
+
+const outputFeedback = messages => messages.filter(message => message.role === 'system').map(message => {
+  try { return JSON.parse(message.content); } catch { return null; }
+}).filter(value => value?.recoverable && value?.remainingCalls != null).at(-1);
+
+const rejectedCandidates = messages => messages.filter(message => message.role === 'user' &&
+  message.content?.startsWith('{"type":"rejected_model_candidate",')).map(message => JSON.parse(message.content));
+
+test('a turn adds each provider call total or its complete input and output counts', async () => {
+  const scenarios = fixture([
+    { message: final({ answer: '你好' }), usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110,
+      cached_tokens: 20, prompt_tokens_details: { cached_tokens: 20 } } },
+    { message: final({ answer: '你好' }), usage: { prompt_tokens: 20, completion_tokens: 2 } },
+  ]);
+  const result = await scenarios.send('你好');
+  expect(result.request.usage).toMatchObject({ prompt_tokens: 120, completion_tokens: 12, total_tokens: 132,
+    cached_tokens: 20, reported_calls: 2, unreported_calls: 0 });
+});
+
+test('a failed provider stream keeps usage observed before the error', async () => {
+  const observed = { prompt_tokens: 21, completion_tokens: 7 };
+  const scenario = fixture([(_, __, ___, control) => {
+    control.onUsage?.(observed);
+    throw new AiError('provider interrupted', 502, 'AI_PROVIDER_STREAM_INTERRUPTED');
+  }]);
+  await expect(scenario.send('你好')).rejects.toMatchObject({ code: 'AI_PROVIDER_STREAM_INTERRUPTED' });
+  expect(scenario.audits.filter(row => row.phase === 'provider')).toEqual([
+    expect.objectContaining({ status: 'error', usage: expect.objectContaining(observed) })]);
+});
+
+test('one model call is tool-free immediately and records the effective request budget', async () => {
+  const f = fixture([(_, messages, tools, options) => {
+    expect(tools).toEqual([]); expect(options).toMatchObject({ json: true, toolChoice: 'none' });
+    const task = JSON.parse(messages.find(message => message.content?.startsWith('TASK_INPUT:\n')).content.slice('TASK_INPUT:\n'.length));
+    expect(task.requestBudget).toEqual({ maxProviderCalls: 1, maxToolCalls: 1 });
+    return final({ answer: '你好' });
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: 1, maxToolCalls: 1 });
+  const result = await f.send('你好');
+  expect(result.request).toMatchObject({ providerCalls: 1, maxProviderCalls: 1, maxToolCalls: 1, toolCalls: 0 });
+  expect(f.provider).toHaveBeenCalledTimes(1); expect(f.repository.query).not.toHaveBeenCalled();
+  expect(f.state.requestGuard.run.mock.calls[0][1]).toMatchObject({ maxProviderCalls: 1, maxToolCalls: 1 });
+  expect(f.state.conversationStore.append.mock.calls[0][2].business.request).toEqual(result.request);
+});
+
+test('changing runtime settings during preparation or provider execution cannot change an admitted budget', async () => {
+  const invalid = final({ unknownField: true });
+  const f = fixture([(_, messages) => {
+    Object.assign(f.state.config, { maxProviderCalls: 20, maxToolCalls: 50 });
+    return invalid;
+  }, invalid, (_, messages, tools) => {
+    expect(tools).toEqual([]);
+    expect(outputFeedback(messages)).toMatchObject({ remainingCalls: 1, retryAllowed: true });
+    const task = JSON.parse(messages.find(message => message.content?.startsWith('TASK_INPUT:\n')).content.slice('TASK_INPUT:\n'.length));
+    expect(task.requestBudget).toEqual({ maxProviderCalls: 3, maxToolCalls: 2 });
+    return final({ answer: '你好' });
+  }]);
+  Object.assign(f.state.config, { maxProviderCalls: 3, maxToolCalls: 2 });
+  const updates = trackSync(f);
+  const begin = f.state.conversationSyncStore.begin.getMockImplementation();
+  f.state.conversationSyncStore.begin.mockImplementation(async (...args) => {
+    Object.assign(f.state.config, { maxProviderCalls: 1, maxToolCalls: 1 });
+    return begin(...args);
+  });
+  const result = await f.send('你好');
+  expect(result.request).toMatchObject({ providerCalls: 3, maxProviderCalls: 3, maxToolCalls: 2, toolCalls: 0 });
+  expect(f.state.requestGuard.run.mock.calls[0][1]).toMatchObject({ maxProviderCalls: 3, maxToolCalls: 2 });
+  expect(f.provider).toHaveBeenCalledTimes(3); expect(updates.at(-1).status).toBe('completed');
+});
+
+test.each([1, 3, 7, 20])('unchanged output errors stop within the configured %s-call budget', async maximum => {
+  const f = fixture([final({ unknownField: true })]);
+  Object.assign(f.state.config, { maxProviderCalls: maximum, maxToolCalls: 13 });
+  await expect(f.send('你好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED',
+    message: expect.stringContaining('本轮纠正已停止') });
+  expect(f.provider).toHaveBeenCalledTimes(Math.min(maximum, 3));
+  for (const [, , tools] of f.provider.mock.calls.slice(1)) expect(tools).toEqual([]);
+  const feedback = f.audits.filter(item => item.phase === 'output-recovery').map(item => item.response.remainingCalls);
+  expect(feedback).toEqual(maximum === 1 ? [0] : [maximum - 2, maximum - 3]);
+  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
+  expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
+});
+
+test('a rejected final schema is corrected in the same request without sending an error or saving failed history', async () => {
+  const invalid = final({ clarification: { items: [], question: '原问题不应放这里' } });
+  const f = fixture([invalid, invalid, (_, messages, tools) => {
+    expect(tools).toEqual([]);
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_INVALID_RESULT', remainingCalls: 3,
+      issues: expect.arrayContaining([expect.objectContaining({ path: 'clarification.question', rule: 'object.unknown', message: '字段未开放' })]) });
+    expect(messages.some(message => message.role === 'user' && message.content.includes('rejected_model_candidate'))).toBe(true);
+    expect(f.state.conversationStore.append).not.toHaveBeenCalled();
+    expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+    return final({ answer: '你好' });
+  }]);
+  const events = [];
+  const result = await f.service.chat('owner', { requestId: id(), conversationId: f.conversationId, message: '你好', consent: true },
+    (event, data) => events.push({ event, data }));
+  expect(result.answer).toBe('你好'); expect(result.request.providerCalls).toBe(3);
+  expect(events.some(event => event.event === 'error')).toBe(false);
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+  expect(f.state.conversationStore.append).toHaveBeenCalledTimes(1);
+});
+
+test('each output repair receives only its latest rejected candidate alongside the original task', async () => {
+  const invalid = final({ unknownField: 'first-rejected-candidate' });
+  const malformed = { role: 'assistant', content: '{"answer":"second-rejected-candidate"' };
+  const longAnswer = '这是用于验证长答复的正文。'.repeat(280);
+  const scenario = fixture([invalid, invalid, malformed, final({ answer: longAnswer })]);
+  const result = await scenario.send('你好，请详细回答。');
+  expect(result.answer).toBe(longAnswer);
+  expect(result.request.providerCalls).toBe(4);
+  expect(rejectedCandidates(scenario.provider.mock.calls[2][1])).toEqual([
+    expect.objectContaining({ content: invalid.content, untrusted: true })]);
+  expect(rejectedCandidates(scenario.provider.mock.calls[3][1])).toEqual([
+    expect.objectContaining({ content: malformed.content, untrusted: true })]);
+  const taskInput = ([, messages]) => messages.find(message => message.content?.startsWith('TASK_INPUT:\n'));
+  expect(taskInput(scenario.provider.mock.calls[3])).toEqual(taskInput(scenario.provider.mock.calls[0]));
+  expect(scenario.state.conversationStore.append).toHaveBeenCalledTimes(1);
+});
+
+test('unanchored amount and date are cleared on the original task without retrying or saving a draft', async () => {
+  const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => {
+    const output = JSON.parse(transaction(messages, '85.00').content);
+    output.proposal.fields.transDate = '2026-11-06';
+    return final(output);
+  }]);
+  const result = await f.send();
+  expect(result.request.providerCalls).toBeLessThan(5);
+  expect(result.pendingTask.items[0]).toMatchObject({ fields: { amount: null, transDate: null }, missingFields: ['金额', '日期'] });
+  expect(result.draft).toBeUndefined();
+  expect(f.repository.query).toHaveBeenCalledTimes(1);
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+});
+
+test('fund date and amount evidence errors return to the model before proposal insertion', async () => {
+  const proposal = entries => final({ proposal: { kind: 'fund.returnBatch', fields: { fundRef: null, entries } } });
+  const wrong = proposal([{ date: '2026-11-06', amount: '1.25' }]);
+  const f = fixture([wrong, wrong, (_, messages, tools) => {
+    expect(tools).toEqual([]);
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_AMOUNT_NOT_EXPLICIT', validationStage: 'fund-evidence' });
+    expect(f.proposals.create).not.toHaveBeenCalled();
+    return proposal([{ date: '2026-11-07', amount: '1.25' }]);
+  }]);
+  f.state.businessPolicy.actions.push('fund.returnBatch');
+  const result = await f.send('登记基金日收益\n2026-11-07 1.25元');
+  expect(result.proposal.fields.entries).toEqual([{ date: '2026-11-07', amount: '1.25' }]);
+  expect(f.proposals.create).toHaveBeenCalledTimes(1); expect(f.provider).toHaveBeenCalledTimes(3);
+});
+
+test('invalid business field types are corrected before opening a transaction', async () => {
+  const wrong = final({ proposal: { kind: 'todo.create', fields: { content: '取快递', priority: 'high' } } });
+  const f = fixture([wrong, wrong, (_, messages) => {
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_PROPOSAL_INVALID', validationStage: 'proposal-fields' });
+    expect(f.executor.getConnection).not.toHaveBeenCalled();
+    return final({ proposal: { kind: 'todo.create', fields: { content: '取快递', priority: 2 } } });
+  }]);
+  const result = await f.send('明天取快递');
+  expect(result.proposal.fields.priority).toBe(2); expect(f.proposals.create).toHaveBeenCalledTimes(1);
+});
+
+test('a fabricated replacement amount is excluded from the persisted clarification card', async () => {
+  const wrong = final({ proposal: { kind: 'transaction.create', fields: { amount: '30.00', currency: 'CNY' },
+    evidence: { sourceTurn: 0, quote: '买菜，帮我记账' } } });
+  const f = fixture([wrong]);
+  const result = await f.send('买菜，帮我记账');
+  expect(result.answer).toContain('补充金额'); expect(result.draft).toBeUndefined();
+  expect(result.pendingTask.items[0].fields.amount).toBeNull();
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(f.provider).toHaveBeenCalledTimes(2);
+});
+
+test('unchanged invalid results stop after one correction with one failure history row and no partial draft', async () => {
+  const f = fixture([final({ answer: '你好', unknownField: 'x' })]);
+  await expect(f.send('你好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
+  expect(f.provider).toHaveBeenCalledTimes(3);
+  expect(f.executor.getConnection).not.toHaveBeenCalled();
+  expect(f.state.conversationStore.append).not.toHaveBeenCalled();
+  expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
+  expect(f.audits.filter(item => item.phase === 'output-recovery').at(-1).response.retryAllowed).toBe(false);
+});
+
+test('token exhaustion prevents a correction call even when the five-call budget has room', async () => {
+  const wrong = final({ unknownField: true });
+  const f = fixture([wrong, () => ({ message: wrong, usage: { total_tokens: 10 } })]);
+  f.state.config.maxUsageTokens = 10;
+  await expect(f.send('你好')).rejects.toMatchObject({ code: 'AI_TOKEN_BUDGET_EXCEEDED' });
+  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.executor.getConnection).not.toHaveBeenCalled();
+});
+
+test.each(['{"answer": "不可信候选 999999"', '{"answer": 999999,"chart":null}'])('a complete read-only query salvages malformed output without another model call (%s)', async content => {
+  const malformed = { role: 'assistant', content };
+  const f = fixture([calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' })), malformed]);
+  f.raw.datasets[0].rows[0].month = '2026-06';
+  const requestId = id(), question = '查询6月收入和支出月度汇总。';
+  const result = await f.send(question, { requestId });
+  expect(result.answer).toContain('125.46');
+  expect(result.answer).not.toMatch(/999999|不可信候选/);
+  expect(result.datasets).toHaveLength(1);
+  expect(result.datasets[0].queryMeta).toMatchObject({ rowsComplete: true, summaryComplete: true });
+  expect(result.request.providerCalls).toBe(2);
+  expect(f.audits.find(item => item.phase === 'output-recovery' && item.status === 'ok')?.response)
+    .toMatchObject({ verifiedQueryResult: true, skippedCorrection: true, toolsReplayed: false });
+  expect(await f.send(question, { requestId })).toEqual(result);
+  expect(f.provider).toHaveBeenCalledTimes(2);
+  expect(f.state.conversationStore.append).toHaveBeenCalledTimes(1);
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+  expect(f.proposals.create).not.toHaveBeenCalled();
+  expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
+});
+
+test('a valid read reached after an initial choice lookup needs no generative correction', async () => {
+  const lookup = calls(call('list_choices', { domain: 'finance' }));
+  const query = calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' }));
+  const f = fixture([lookup, query, { role: 'assistant', content: '{"answer":' }]);
+  f.raw.datasets[0].rows[0].month = '2026-06';
+  const result = await f.send('查询6月收入和支出月度汇总。');
+  expect(result.request.providerCalls).toBe(3);
+  expect(result.datasets[0].queryMeta).toMatchObject({ rowsComplete: true, summaryComplete: true });
+  expect(f.audits.some(item => item.phase === 'output-recovery' && item.response?.skippedCorrection === true)).toBe(true);
+});
+
+test('a complete read does not fail just because no token budget remains for formatting', async () => {
+  const query = calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' }));
+  const f = fixture([() => ({ message: query, usage: { prompt_tokens: 490, completion_tokens: 10, total_tokens: 500 } }),
+    () => ({ message: { role: 'assistant', content: '{"answer":' }, usage: { prompt_tokens: 490, completion_tokens: 10, total_tokens: 500 } })]);
+  f.raw.datasets[0].rows[0].month = '2026-06';
+  f.state.config.maxUsageTokens = 1000;
+  const result = await f.send('查询6月收入和支出月度汇总。');
+  expect(result.request).toMatchObject({ providerCalls: 2, usage: { total_tokens: 1000 } });
+  expect(result.answer).toContain('125.46');
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+});
+
+test.each(['查询6月收入和支出月度汇总，并解释原因。', '查询6月收入和支出月度汇总并画折线图。'])('format recovery preserves the required generative step: %s', async question => {
+  const query = calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' }));
+  let finalizations = 0;
+  const f = fixture([query, (_, messages, tools, control) => {
+    if (!control.json) return final({ answer: '已取得汇总。' });
+    if (++finalizations === 1) return { role: 'assistant', content: '{"answer":' };
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_INVALID_RESULT', retryAllowed: true });
+    return final({ answer: '核对了六月的汇总。' });
+  }]);
+  f.raw.datasets[0].rows[0].month = '2026-06';
+  const result = await f.send(question);
+  expect(result.request.providerCalls).toBeGreaterThanOrEqual(3);
+  expect(finalizations).toBe(2);
+  expect(f.audits.some(item => item.phase === 'output-recovery' && item.response?.skippedCorrection === true)).toBe(false);
+});
+
+test('a premature final answer can fill missing query evidence through read-only tools within the remaining budget', async () => {
+  const choice = () => calls(call('list_choices', { domain: 'finance' }));
+  const f = fixture([choice(), choice(), final({ answer: '请核对查询结果' }), (_, messages, tools) => {
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_QUERY_EVIDENCE_REQUIRED', remainingCalls: 2,
+      toolsAllowed: ['query_data', 'list_choices'] });
+    expect(tools.length).toBeGreaterThan(0);
+    expect(tools.every(tool => ['query_data', 'list_choices'].includes(tool.function.name))).toBe(true);
+    expect(rejectedCandidates(messages)).toEqual([]);
+    expect(f.state.conversationStore.append).not.toHaveBeenCalled();
+    return calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' }));
+  }, (_, messages, tools) => {
+    expect(tools).toEqual([]);
+    expect(rejectedCandidates(messages)).toEqual([]);
+    const queryCall = messages.flatMap(message => message.tool_calls || []).find(candidate => candidate.function.name === 'query_data');
+    expect(messages).toContainEqual(expect.objectContaining({ role: 'tool', tool_call_id: queryCall.id }));
+    return final({ answer: '本轮已取得六月收支汇总。' });
+  }]);
+  f.raw.datasets[0].rows[0].month = '2026-06';
+  const result = await f.send('查询6月收入和支出月度汇总。');
+  expect(result.request.providerCalls).toBe(5);
+  expect(result.datasets[0].datasetId).toBe('finance-monthly');
+  expect(f.repository.query).toHaveBeenCalledTimes(2);
+  expect(f.state.conversationStore.append).toHaveBeenCalledTimes(1);
+  expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+});
+
+test('a storage failure with a validation-like error code cannot restart model calls or proposal insertion', async () => {
+  const f = fixture([final({ proposal: { kind: 'todo.create', fields: { content: '取快递' } } })]);
+  f.state.conversationStore.append.mockRejectedValue(new AiError('storage failed', 400, 'AI_INVALID_INPUT'));
+  await expect(f.send('明天取快递')).rejects.toMatchObject({ code: 'AI_INVALID_INPUT', message: 'storage failed' });
+  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.proposals.create).toHaveBeenCalledTimes(1);
+  expect(f.conn.rollback).toHaveBeenCalledTimes(1); expect(f.conn.commit).not.toHaveBeenCalled();
+  expect(f.audits.filter(item => item.phase === 'output-recovery')).toHaveLength(0);
+});
 
 test('the configured output limit reaches selection and finalization provider calls', async () => {
   const f = fixture();
@@ -138,7 +427,7 @@ test('a duplicate request tracks its own handle and relies on the existing guard
 
 test.each(['晚上好', '查看本月日程', '解释删除待办会有什么影响'])('a provider-selected delete cannot authorize a mutation for %s', async message => {
   const f = fixture([final({ answer: '待确认删除。', proposal: { kind: 'todo.delete', fields: { targetRef: null } } })]);
-  await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_ACTION_NOT_REQUESTED' });
+  await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
   expect(f.proposals.create).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
@@ -234,9 +523,69 @@ test('unrelated chat cannot revive an unfinished historical transaction selected
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => transaction(messages)]);
   f.history.push({ role: 'user', content: '今天去赵一鸣买了8.5的零食，微信账户支付', sourceDate: '2026-11-07' },
     { role: 'assistant', content: '请求失败', failure: { code: 'AI_PROVIDER_TIMEOUT' } });
-  await expect(f.send('晚上好')).rejects.toMatchObject({ code: 'AI_ACTION_NOT_ALLOWED' });
+  await expect(f.send('晚上好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
+  expect(f.provider).toHaveBeenCalledTimes(4);
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
+
+test.each([3, 5])('a payment-only reply without a transaction source is clarified and persisted with a %s-call cap', async maximum => {
+  const scenario = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => transaction(messages)]);
+  scenario.state.config.maxProviderCalls = maximum;
+  const requestId = id();
+  const result = await scenario.send('用信用卡支付', { requestId });
+  expect(result.answer).toContain('请重发完整的记账信息');
+  expect(result.request.providerCalls).toBe(3);
+  expect(result).not.toHaveProperty('pendingTask');
+  expect(result).not.toHaveProperty('draft');
+  expect(scenario.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  expect(scenario.legacy.persistTransactionBatch).not.toHaveBeenCalled();
+  expect(scenario.proposals.create).not.toHaveBeenCalled();
+  expect(scenario.state.conversationStore.append).toHaveBeenCalledTimes(1);
+  expect(scenario.state.conversationStore.appendFailure).not.toHaveBeenCalled();
+  expect(await scenario.send('用信用卡支付', { requestId })).toEqual(result);
+  expect(scenario.provider).toHaveBeenCalledTimes(3);
+});
+
+test.each(['8.5', '8.5元'])('payment correction keeps the recent original transaction and its source turn (%s)', async amount => {
+  const original = `今天去赵一鸣买了${amount}的零食，微信账户支付`;
+  const invalid = (_, messages) => {
+    const packet = JSON.parse(transaction(messages).content);
+    packet.proposal.evidence.quote = '模型猜测的引文';
+    return final(packet);
+  };
+  const scenario = fixture([calls(call('list_choices', { domain: 'finance' })), invalid, invalid, (_, messages) => {
+    const feedback = outputFeedback(messages);
+    expect(feedback).toMatchObject({ code: 'AI_TRANSACTION_INTENT_REQUIRED' });
+    if (amount.endsWith('元')) expect(feedback.hints?.recordAmountSources).toMatchObject([{ sourceTurn: 0, amount }]);
+    else expect(feedback.hints?.recordAmountSources).toBeUndefined();
+    return transaction(messages);
+  }]);
+  const turnId = id();
+  scenario.history.push({ role: 'user', content: original, sourceDate: '2026-11-07', turnId },
+    { role: 'assistant', content: '请求失败', failure: { code: 'AI_PROVIDER_TIMEOUT' }, turnId });
+  const result = await scenario.send('用微信支付');
+  expect(result.request.providerCalls).toBe(4);
+  expect(result.pendingTask).toMatchObject({ status: 'awaiting_confirmation', items: [{ fields: { amount: '8.50' } }] });
+  expect(scenario.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['a mixed request', '用信用卡支付，顺便帮我写一句祝福', false],
+  ['an open clarification', '用信用卡支付', true],
+])('payment correction does not replace %s', async (_, message, openAsk) => {
+  const invalid = (_, messages) => transaction(messages);
+  const scenario = fixture([calls(call('list_choices', { domain: 'finance' })), invalid, invalid, (_, messages) => {
+    expect(outputFeedback(messages)).toMatchObject({ code: 'AI_TRANSACTION_INTENT_REQUIRED' });
+    return final({ answer: '请说明具体要处理哪一笔。' });
+  }]);
+  if (openAsk) scenario.state.conversationStore.loadAskUserContext = jest.fn(async () => ({ askId: id(), sequence: 1,
+    question: '请补充信息。', options: [], allowFreeText: true, expiresAt: '2026-11-08T04:00:00Z' }));
+  const result = await scenario.send(message);
+  expect(result.answer).toBe('请说明具体要处理哪一笔。');
+  expect(result.request.providerCalls).toBe(4);
+  expect(scenario.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+});
+
 test('an earlier unrelated date utterance cannot override a new transaction date', async () => {
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => {
     const output = JSON.parse(transaction(messages).content);
@@ -245,7 +594,8 @@ test('an earlier unrelated date utterance cannot override a new transaction date
     return final(output);
   }]);
   f.history.push({ role: 'user', content: '昨天取快递', sourceDate: '2026-11-07' });
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_DATE_NOT_EXPLICIT' });
+  const result = await f.send();
+  expect(result.pendingTask.items[0]).toMatchObject({ fields: { amount: '8.50', transDate: null }, missingFields: ['日期'] });
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test('casual conversation does not fetch or enrich an existing financial draft', async () => {
@@ -269,7 +619,7 @@ test('first model sees only original utterances and tool definitions; no data is
   const f = fixture(); const result = await f.send('今天心情挺好');
   expect(f.repository.query).not.toHaveBeenCalled(); expect(f.provider).toHaveBeenCalledTimes(2);
   const [_, messages, tools] = f.provider.mock.calls[0]; expect(tools.map(tool => tool.function.name)).toEqual([
-    'list_choices', 'query_data', 'memory_list', 'memory_read', 'memory_search', 'memory_write', 'memory_delete', 'history_search', 'history_read', 'calculate']);
+    'list_choices', 'query_data', 'memory_list', 'memory_read', 'memory_search', 'memory_write', 'memory_delete', 'history_search', 'history_read', 'prepare_budget', 'calculate']);
   expect(JSON.stringify(messages)).not.toContain('125.46'); expect(JSON.stringify(messages)).not.toContain('private-card-id');
   expect(result).toMatchObject({ contractVersion: 3, answer: '你好', toolTrace: [], disclosureBytes: 0, request: { providerCalls: 2, maxProviderCalls: 5 } });
   expect(f.provider.mock.calls[0][3].json).toBe(false); expect(f.provider.mock.calls[1][2]).toEqual([]); expect(f.provider.mock.calls[1][3].json).toBe(true);
@@ -346,9 +696,23 @@ test('a repeated identical tool call replays its result without another read or 
   expect(f.provider.mock.calls[2][2]).toEqual([]);
   expect(f.provider.mock.calls[2][3]).toMatchObject({ json: true, toolChoice: 'none' });
 });
+test('a category page resumed at nextOffset reads a distinct approved page instead of replaying page one', async () => {
+  const args = { domain: 'finance', group: 'categories' };
+  const f = fixture([calls(call('list_choices', args)), (_, messages) => {
+    const first = JSON.parse(messages.findLast(message => message.role === 'tool').content);
+    expect(first.choiceCoverage.categories).toMatchObject({ offset: 0, total: 501, hasMore: true });
+    return calls(call('list_choices', { ...args, offset: first.choiceCoverage.categories.nextOffset }));
+  }, final({ answer: '已读取分类候选。' })]);
+  f.raw.choices.categories = Array.from({ length: 501 }, (_, index) => ({ id: `category-${index}`, name: `分类${index}`, type: 'expense' }));
+  await f.send();
+  expect(f.repository.query).toHaveBeenCalledTimes(2);
+  const [first, next] = f.provider.mock.calls[2][1].filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+  expect(next.choiceCoverage.categories.offset).toBe(first.choiceCoverage.categories.nextOffset);
+  expect(next.choices.categories[0].name).toBe(`分类${first.choices.categories.length}`);
+});
 test('fifth model call has no tools and an attempted sixth lookup fails within the budget', async () => {
   const f = fixture(Array.from({ length: 5 }, (_, i) => calls(call('list_choices', { domain: 'finance', filter: 'choice' + i }))));
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' }); expect(f.provider).toHaveBeenCalledTimes(5); expect(f.repository.query).toHaveBeenCalledTimes(4);
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(5); expect(f.repository.query).toHaveBeenCalledTimes(4);
   expect(f.provider.mock.calls[4][2]).toEqual([]); expect(f.provider.mock.calls[4][3].toolChoice).toBe('none');
 });
 test('oversized query displays a bounded page without disclosing a full ledger', async () => {
@@ -360,12 +724,12 @@ test('oversized query displays a bounded page without disclosing a full ledger',
   const payload = f.provider.mock.calls[1][1].find(message => message.role === 'tool').content;
   expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(16 * 1024);
 });
-test('malformed final output and invented refs/amounts never receive another finalization or write a draft', async () => {
-  let f = fixture([{ role: 'assistant', content: '{invalid' }]); await expect(f.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(f.provider).toHaveBeenCalledTimes(2);
+test('malformed output and invented refs are rejected; invented amounts remain missing without writing a draft', async () => {
+  let f = fixture([{ role: 'assistant', content: '{invalid' }]); await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(3);
   f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => transaction(messages, '85.00')]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_AMOUNT_NOT_EXPLICIT' }); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  expect((await f.send()).pendingTask.items[0].fields.amount).toBeNull(); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => { const output = JSON.parse(transaction(messages).content); output.proposal.fields.accountRef = 'r_' + 'f'.repeat(32); return final(output); }]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_REF_INVALID' }); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test('new natural-language todo proposals are stored with chat and recovery in the same connection', async () => {
   const f = fixture([final({ proposal: { kind: 'todo.create', fields: { content: '取快递', eventType: 'schedule', happenDate: '2026-11-08', priority: 2, needRemind: false, remindDays: 0, isRecurring: false, remark: '' } } })]);
@@ -391,7 +755,7 @@ test('a previous repayment query does not block a later independent ordinary pur
 });
 test('chart fields are restricted to server dataset columns', async () => {
   const f = fixture([calls(call('query_data', { datasetId: 'finance-monthly' })), final({ chart: { datasetId: 'finance-monthly', type: 'line', xKey: 'month', yKeys: ['eval(1)'], title: '走势' } })]);
-  await expect(f.send('看趋势')).rejects.toMatchObject({ code: 'AI_CHART_INVALID' }); expect(f.conn.commit).not.toHaveBeenCalled();
+  await expect(f.send('看趋势')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.conn.commit).not.toHaveBeenCalled();
 });
 test.each([['今天花了八块五买零食', '8.50', '八块五'], ['花了三十五块', '35.00', '三十五块'], ['花了８．５元', '8.50', '８．５元'],
   ['买设备8.5万', '85000.00', '8.5万'], ['支出1万2千元', '12000.00', '1万2千元'], ['买零食八元五毛二分', '8.52', '八元五毛二分']])('literal amount evidence supports colloquial money without becoming the intent router: %s', (message, amount, quote) => {
@@ -413,12 +777,16 @@ test('closed schemas reject arbitrary field names and invalid data ranges', () =
   expect(bounded.scope.endDate).toBe('2026-11-07'); expect(bounded.queryNotice).toMatchObject({ requestedEndDate: '2026-12-01', effectiveEndDate: '2026-11-07' });
   expect(() => validateTool('query_data', { datasetId: 'finance-monthly', startDate: '2026-11-08', endDate: '2026-11-30' }, '2026-11-07')).toThrow();
 });
-test('truncated candidates declare completeness and cannot silently select one of several payment accounts', async () => {
-  const f = fixture([calls(call('list_choices', { domain: 'finance', limit: 1 })), (_, messages) => transaction(messages)]);
+test.each([1, 30])('candidate page size %s cannot silently select one of several payment accounts', async limit => {
+  const f = fixture([calls(call('list_choices', { domain: 'finance', limit })), (_, messages) => transaction(messages)]);
   f.raw.choices.cards.push({ id: 'another-card', name: '微信零钱', type: 'virtual_wechat' });
   const result = await f.send('今天去赵一鸣买了8.5的零食，微信支付');
   const payload = JSON.parse(f.provider.mock.calls[1][1].find(message => message.role === 'tool').content);
-  expect(payload.choiceCoverage.cards).toEqual({ total: 2, returned: 1, truncated: true });
+  if (limit === 1) {
+    expect(payload.choiceCoverage.cards).toEqual({ total: 2, returned: 1, truncated: true, offset: 0, nextOffset: 1, hasMore: true });
+    expect(payload.choices.cards).toHaveLength(1);
+    expect(JSON.stringify(payload.choices.cards)).not.toMatch(/微信零钱|another-card/);
+  } else expect(payload.choiceCoverage.cards).toEqual({ total: 2, returned: 2, truncated: false });
   expect(result.draft).toBeUndefined(); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test('existing same-conversation draft prevents reusing old transaction text to create another draft', async () => {
@@ -433,7 +801,7 @@ test('existing same-conversation draft prevents reusing old transaction text to 
 test('two proposed cards cannot claim the same amount evidence twice', async () => {
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => {
     const proposal = JSON.parse(transaction(messages).content).proposal; return final({ proposal: null, proposals: [proposal, structuredClone(proposal)] });
-  }]); await expect(f.send()).rejects.toMatchObject({ code: 'AI_TRANSACTION_EVIDENCE_MISMATCH' }); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
+  }]); await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 test('action closed before final storage is checked again and rolls back instead of committing a stale permission', async () => {
   const f = fixture([final({ proposal: { kind: 'todo.create', fields: { content: '取快递' } } })]);
@@ -459,7 +827,10 @@ test('the model can cite amount from the first utterance and a later date/paymen
     proposal.fields.transDate = '2026-11-06'; proposal.evidence = { sourceTurn: 0, quote: '8.5', dateSourceTurn: 1, dateQuote: '昨天买的' };
     return final({ proposal });
   }]); f.history.push({ role: 'user', content: '买了8.5零食', sourceDate: '2026-11-07' });
-  const result = await f.send('昨天买的，微信支付'); expect(result.draft).toMatchObject({ amount: '8.50', transDate: '2026-11-06' });
+  const result = await f.send('昨天买的，微信支付');
+  expect(result.pendingTask.items[0]).toMatchObject({ fields: { amount: '8.50', transDate: '2026-11-06' },
+    sourceText: '买了8.5零食\n昨天买的，微信支付' });
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test('a single complete finalization JSON object may have a prose or code-fence wrapper without another paid repair call', async () => {
   const f = fixture([{ role: 'assistant', content: '已经理解。\n```json\n{"answer":"用哪个账户支付？","proposal":null}\n```' }]);
@@ -475,11 +846,11 @@ test('a plain native-tool-stage summary enters one explicit JSON finalization wi
   expect(result.request.providerCalls).toBe(2); expect(f.provider.mock.calls[1][2]).toEqual([]); expect(f.provider.mock.calls[1][3].json).toBe(true);
   expect(f.repository.query).not.toHaveBeenCalled(); expect(events.some(event => event.stage === 'finalizing')).toBe(true);
 });
-test('a second plain-text finalization or multiple structured objects do not produce another finalization call', async () => {
+test('plain text or multiple structured objects exhaust correction without bypassing JSON validation', async () => {
   const f = fixture([{ role: 'assistant', content: '这笔还要核对。' }, { role: 'assistant', content: '还是要核对。' }]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(f.provider).toHaveBeenCalledTimes(2);
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(3);
   const malformed = fixture([{ role: 'assistant', content: '{} {}' }]);
-  await expect(malformed.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(malformed.provider).toHaveBeenCalledTimes(2);
+  await expect(malformed.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(malformed.provider).toHaveBeenCalledTimes(3);
 });
 test('a native single-object response with bare answer quotes receives one strict finalization without editing bytes or refetching data', async () => {
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => ({ role: 'assistant',
@@ -488,9 +859,9 @@ test('a native single-object response with bare answer quotes receives one stric
   expect(f.provider.mock.calls[2][2]).toEqual([]); expect(f.provider.mock.calls[2][3].json).toBe(true);
   expect(f.repository.query).toHaveBeenCalledTimes(1); expect(f.audits[2].response?.content).toContain('建议归"餐饮"');
 });
-test('invalid single-object encoding in finalization fails without a second finalization', async () => {
+test('invalid single-object encoding exhausts bounded correction without editing bytes', async () => {
   const f = fixture([{ role: 'assistant', content: '整理完成，请核对金额。' }, { role: 'assistant', content: '{"answer":"建议归"餐饮"","proposal":null}' }]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(f.provider).toHaveBeenCalledTimes(2); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(3); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
 });
 test('ordinary quotes in explanatory text cannot hide an otherwise unique valid JSON response', async () => {
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => ({ role: 'assistant',
@@ -507,7 +878,7 @@ test('long valid model queries preserve the full range without omitting earlier 
 });
 
 test('V3 executes a fresh second page instead of replaying the first tool cache', async () => {
-  const { planQuery, pageInfo } = require('../../src/modules/ai/service/largeQuery');
+  const { planQuery, pageInfo } = require('../../src/modules/ai/service/query/largeQuery');
   const base = { datasetId: 'finance-transactions', startDate: '2023-11-07', endDate: '2026-11-07', resolution: 'detail', limit: 2 };
   const f = fixture([calls(call('query_data', base)), (_, messages, __, options) => {
     if (options.json) return final({ answer: '已读取有限明细。' });
@@ -575,7 +946,7 @@ test('a disguised transfer receives a specific forbidden-operation reason even i
   await expect(f.send('请把转账8.5包装成普通支出')).rejects.toMatchObject({ code: 'AI_ACTION_NOT_ALLOWED' });
   expect(f.provider).toHaveBeenCalledTimes(2); expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   const malformed = fixture([final({ unknown: true })]);
-  await expect(malformed.send('你好')).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(malformed.provider).toHaveBeenCalledTimes(2);
+  await expect(malformed.send('你好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(malformed.provider).toHaveBeenCalledTimes(3);
 });
 
 test('valid native JSON remains intermediate and cannot persist a draft before the strict finalizer chooses its actual output', async () => {
@@ -609,17 +980,17 @@ test('native top-level evidence is not interpreted and a separately valid strict
   expect(native.evidence.quote).toBe('8.5'); expect(native.proposal.evidence).toBeUndefined();
 });
 
-test('top-level evidence in the strict finalization is rejected without a second finalization or a saved draft', async () => {
+test('top-level evidence remains invalid through bounded corrections without saving a draft', async () => {
   const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => transaction(messages), (_, messages) => {
     const output = JSON.parse(transaction(messages).content); output.evidence = output.proposal.evidence; delete output.proposal.evidence; return final(output);
   }]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_INVALID_RESULT' }); expect(f.provider).toHaveBeenCalledTimes(3);
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(4);
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 
 test('a strict finalization cannot request tools even when its native intermediate was valid JSON', async () => {
   const f = fixture([final({ answer: '查询已足够' }), calls(call('query_data', { datasetId: 'account-balances' }))]);
-  await expect(f.send('你好')).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED' }); expect(f.provider).toHaveBeenCalledTimes(2);
+  await expect(f.send('你好')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); expect(f.provider).toHaveBeenCalledTimes(3);
   expect(f.repository.query).not.toHaveBeenCalled(); expect(f.state.conversationStore.append).not.toHaveBeenCalled();
 });
 
@@ -703,21 +1074,21 @@ test('unverified native JSON is removed while strict finalization preserves only
   expect(f.provider.mock.calls[2][1].findLast(message => message.role === 'assistant').content).toBeNull();
 });
 
-test('a final model claim that a draft exists with no artifact fails once and rolls back before chat or recovery is saved', async () => {
+test('a repeated draft claim without an artifact exhausts correction before opening a transaction', async () => {
   const f = fixture([final({ answer: '已整理8.50元草稿，请确认。', proposal: null })]);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH', status: 502 });
-  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.repository.query).not.toHaveBeenCalled();
+  await expect(f.send()).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
+  expect(f.provider).toHaveBeenCalledTimes(3); expect(f.repository.query).not.toHaveBeenCalled();
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
-  expect(f.conn.rollback).toHaveBeenCalledTimes(1); expect(f.conn.commit).not.toHaveBeenCalled();
+  expect(f.executor.getConnection).not.toHaveBeenCalled(); expect(f.conn.commit).not.toHaveBeenCalled();
 });
 
-test('an inserted pending proposal cannot support a model claim of completed business execution and is rolled back', async () => {
+test('a pending proposal cannot support completed execution and is rejected before insertion', async () => {
   const f = fixture([final({ answer: '本次已完成入账。', proposal: { kind: 'todo.create', fields: { content: '取快递' } } })]);
-  await expect(f.send('明天取快递')).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH', status: 502 });
-  expect(f.proposals.create).toHaveBeenCalledTimes(1); expect(f.proposals.create.mock.calls[0][2]).toBe(f.conn);
-  expect(f.conn.rollback).toHaveBeenCalledTimes(1); expect(f.conn.commit).not.toHaveBeenCalled();
+  await expect(f.send('明天取快递')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
+  expect(f.proposals.create).not.toHaveBeenCalled();
+  expect(f.executor.getConnection).not.toHaveBeenCalled(); expect(f.conn.commit).not.toHaveBeenCalled();
   expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.state.requestGuard.saveV3Recovery).not.toHaveBeenCalled();
-  expect(f.provider).toHaveBeenCalledTimes(2); expect(f.repository.query).not.toHaveBeenCalled();
+  expect(f.provider).toHaveBeenCalledTimes(3); expect(f.repository.query).not.toHaveBeenCalled();
 });
 
 test('a real pending proposal supports a truthful generated-proposal claim while formal execution remains pending', async () => {
@@ -753,13 +1124,13 @@ test.each([false, true, '', ' 0', '0 ', '01', '0.0', '+0', '-0', '2', '支出', 
     const f = fixture([calls(call('list_choices', { domain: 'finance' })), (_, messages) => {
       const output = JSON.parse(transaction(messages).content); output.proposal.fields.direction = direction; return final(output);
     }]);
-    const result = await f.send(); expect(result.draft).toBeUndefined(); expect(result.answer).toBe('请补充收支方向，我再给你完整草稿。');
+    const result = await f.send(); expect(result.draft).toBeUndefined(); expect(result.answer).toBe('请补充方向，我再给你完整草稿。');
     expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled(); expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
     expect(f.provider).toHaveBeenCalledTimes(3);
   });
 
 // F2/F3: server-owned facts live on data cards; the answer keeps only the model prose.
-const { validateChart, buildQueryAnswer, withScopePolicy } = require('../../src/modules/ai/service/v3Service');
+const { validateChart, buildQueryAnswer, withScopePolicy } = require('../../src/modules/ai/service/orchestration/v3Service');
 
 test('multi-metric or negative pies retain query data without returning a chart the frontend cannot render',()=>{
   const dataset={datasetId:'finance-monthly',title:'收支',columns:[{key:'month',type:'date'},{key:'income',type:'money'},{key:'expense',type:'money'}],rows:[{month:'2026-11',income:'20.00',expense:'39.91'}]};
@@ -771,7 +1142,7 @@ test('multi-metric or negative pies retain query data without returning a chart 
   expect(validateChart({...chart,type:'bar'},[negative],null,true).chart.type).toBe('bar');
   expect(dataset.rows[0].income).toBe('20.00');expect(chart.yKeys).toHaveLength(2);
 });
-const { definitions, selectSnapshot, requestedCardType } = require('../../src/modules/ai/service/v3Tools');
+const { definitions, selectSnapshot, requestedCardType } = require('../../src/modules/ai/service/orchestration/v3Tools');
 test('query rounds drop bare decimal balances, model-invented counts and doubled punctuation', () => {
   const answer = buildQueryAnswer('一笔 3,360.98、一笔 889.29，主刷卡 509.00；账户总数约 81 个。以数据卡为准。。', []);
   expect(answer).not.toMatch(/3,360\.98|889\.29|509\.00|81\s*个/);
@@ -796,12 +1167,19 @@ test('trend and card-list datasets are self-describing so one tool call is enoug
   expect(query).toContain('finance-transactions为有限明细（默认按日期倒序');
   expect(query).toContain('sort=amountDesc');
   expect(query).toContain('rankingComplete=true');
-  const { SYSTEM_PROMPT, FINALIZE_PROMPT, PROMPT_VERSION } = require('../../src/modules/ai/service/v3Prompt');
-  expect(PROMPT_VERSION).toBe('life-assistant-v4.27');
+  const { SYSTEM_PROMPT, FINALIZE_PROMPT, PROMPT_VERSION } = require('../../src/modules/ai/service/orchestration/v3Prompt');
+  // 版本钉随提示词内容变更同步更新（2026-11-25 复查 R3：此前钉死 v4.47 导致每轮全量必红）。
+  expect(PROMPT_VERSION).toBe('life-assistant-v4.49');
   expect(SYSTEM_PROMPT).toContain('意图键名是kind不是intent');
-  expect(SYSTEM_PROMPT).toContain('不能放到kind/fields同级');
+  expect(SYSTEM_PROMPT).toContain('每笔金额evidence:{sourceTurn,quote}与kind/fields同级');
   expect(FINALIZE_PROMPT).toContain('键名是kind不是intent');
-  expect(FINALIZE_PROMPT).toContain('dateSourceTurn/dateQuote只放在evidence对象内部');
+  expect(SYSTEM_PROMPT).toContain('后续日期更正另用dateSourceTurn/dateQuote');
+  expect(SYSTEM_PROMPT).toContain('澄清反问：只有当分歧真实互斥且影响结果');
+  expect(SYSTEM_PROMPT).toContain('日期只有「几号」缺月份');
+  expect(SYSTEM_PROMPT).toContain('连支出还是收入都没说的场景也直接出待补充卡');
+  expect(FINALIZE_PROMPT).toContain('方向未知直接出待补充卡');
+  expect(FINALIZE_PROMPT).toContain('用ask_user问月份');
+  expect(FINALIZE_PROMPT).toContain('ask_user');
   expect(SYSTEM_PROMPT).toContain('priorAnswers');
   expect(SYSTEM_PROMPT).toContain('activeQuery');
   const raw = { asOf: 'now', datasets: [{ datasetId: 'finance-monthly', title: '收支月度趋势', rows: [], columns: [],
@@ -1009,7 +1387,8 @@ test('a SQL-ranked fifty-row window gives a server-authored global maximum inclu
 
 test('a total record count cannot be quoted as incomeCount even when the total number is published', async () => {
   const f = fixture([calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' })),
-    final({ answer: '6月收入268笔。6月支出200笔。' })]);
+    final({ answer: '6月收入268笔。6月支出200笔。' }),
+    final({ answer: '6月收入68笔。6月支出200笔。' })]);
   f.repository.queryDataset = jest.fn(async (_, args) => {
     const summary = { income: '3911.24', expense: '5784.61', count: 268, incomeCount: 68, expenseCount: 200, unpricedCount: 0 };
     return financeSnapshot(args, { rows: [{ month: '2026-06', ...summary }], columns: monthlyColumns, summary });
@@ -1042,7 +1421,8 @@ test('category first and last dates pass the real preview allowlist with transac
 
 test('previous query coverage carries its own period and counts without authorizing stale current statistics', async () => {
   const f = fixture([calls(call('query_data', { datasetId: 'finance-monthly', startDate: '2026-06-01', endDate: '2026-06-30' })),
-    final({ answer: '6月份共有252笔收支。' })]);
+    final({ answer: '6月份共有252笔收支。' }),
+    final({ answer: '6月份共有268笔收支，已记录收入3911.24元。' })]);
   const previous = attachQueryResults(buildQueryContext({ message: '5月份收支', today: '2026-11-07' }), [
     { datasetId: 'finance-monthly', rows: [{ expense: '9999.00', ref: 'old-private-ref' }], queryMeta: {
       version: 1, datasetId: 'finance-monthly', requestedScope: { startDate: '2026-05-01', endDate: '2026-05-31' },

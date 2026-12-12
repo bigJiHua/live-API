@@ -1,24 +1,28 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Public DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('MySQL forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
 
 const crypto = require('crypto');
 const db = require('../../src/common/config/db');
-const provider = require('../../src/modules/ai/service/deepseek');
+const provider = require('../../src/modules/ai/service/core/deepseek');
 const { createTestService, createTestRepository, createMemoryCandidateStore, createMemoryConversationStore,
   createMemoryDraftStore, createMemoryFinancialRepository, createMemoryWriteDb, createMemoryRequestGuard } = require('../helpers/aiFixture');
-const { buildPendingTransactionContext, readPendingTransactionTask, TTL_MS } = require('../../src/modules/ai/service/pendingTransactions');
+const { buildPendingTransactionContext, readPendingTransactionTask, TTL_MS } = require('../../src/modules/ai/service/business/pendingTransactions');
 
-test('expired income task resumes through real service preflight, creates one local draft and closes its task', async () => {
+test.each(['expired', 'awaiting_confirmation'])('%s income task resumes through real service preflight, creates one local draft and closes its task', async status => {
   const owner = 'pending-integration-owner', taskId = crypto.randomUUID();
   const createdAt = Date.parse('2026-11-11T05:00:00Z');
-  const now = () => new Date(createdAt + TTL_MS + 3600000);
-  const original = '今天收入8300元进工商银行卡';
+  const now = () => new Date(createdAt + (status === 'expired' ? TTL_MS : 0) + 3600000);
+  const origin = '今天收到工资，用工商银行卡收的';
+  const original = status === 'expired' ? '今天收入8300元进工商银行卡' : `${origin}\n8300元`;
   const conversations = createMemoryConversationStore(), conversation = await conversations.open(owner);
   let marker = buildPendingTransactionContext({ conversationId: conversation.id, turnId: taskId, now: createdAt,
-    userTurns: [original], userTurnDates: ['2026-11-11'], userTurnIds: [taskId],
+    status: status === 'expired' ? 'awaiting_input' : status,
+    userTurns: status === 'expired' ? [original] : [origin, '8300元'],
+    userTurnDates: ['2026-11-11', '2026-11-11'], userTurnIds: [taskId, crypto.randomUUID()],
     transactions: [{ fields: { direction: 1, amount: '8300', currency: 'CNY', transDate: '2026-11-11',
-      remark: '工资收入', payMethod: '银行卡' }, evidence: { sourceTurn: 0, quote: original }, missingFields: ['账户', '分类'] }] });
+      remark: '工资收入', payMethod: '银行卡' }, evidence: status === 'expired' ? { sourceTurn: 0, quote: original }
+        : { sourceTurn: 1, quote: '8300元', transactionSourceTurn: 0, transactionQuote: origin }, missingFields: ['账户', '分类'] }] });
   conversations.loadPendingTransactionTask = jest.fn(async (userId, id) => {
     await conversations.open(userId, id);
     return readPendingTransactionTask(marker, { conversationId: id, now });
@@ -54,7 +58,7 @@ test('expired income task resumes through real service preflight, creates one lo
     writeDb: createMemoryWriteDb(evidenceExecutor, requestGuard.fixtureExecutor), callLog: { record: jest.fn() } });
 
   const displayed = await service.readPendingTransaction(owner, { conversationId: conversation.id });
-  expect(displayed.pendingTask).toMatchObject({ taskId, status: 'expired', items: [{ fields: { amount: '8300', transDate: '2026-11-11' } }] });
+  expect(displayed.pendingTask).toMatchObject({ taskId, status, items: [{ fields: { amount: '8300', transDate: '2026-11-11' } }] });
   const selection = { conversationId: conversation.id, taskId, revision: displayed.pendingTask.revision, itemIndex: 0 };
   const resumed = await service.resumePendingTransaction(owner, selection);
   expect(resumed.choices.accounts).toEqual([account]);

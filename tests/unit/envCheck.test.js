@@ -1,5 +1,5 @@
 const fs = require('fs');
-const os = require('os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { inspectEnvironment, templateIssues } = require('../../tools/env-check');
@@ -24,7 +24,7 @@ describe('handover environment checks', () => {
   });
   test('direct app entry exits on invalid configuration before database initialization', () => {
     const result = spawnSync(process.execPath, [path.resolve(__dirname, '../../app.js')], {
-      cwd: os.tmpdir(), env: { ...process.env, ...basic(), PORT: '70000' }, encoding: 'utf8', timeout: 5000,
+      cwd: tempRoot, env: { ...process.env, ...basic(), PORT: '70000' }, encoding: 'utf8', timeout: 5000,
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/配置检查失败/);
@@ -47,6 +47,7 @@ describe('handover environment checks', () => {
     expect(inspectEnvironment(ai()).errors).toEqual([]);
     expect(inspectEnvironment({ ...ai(), AI_DB_USER: 'root' }).errors.join('\n')).toMatch(/AI_DB_USER/);
     expect(inspectEnvironment({ ...ai(), AI_DB_USER: 'app_writer' }).errors.join('\n')).toMatch(/AI_DB_USER/);
+    expect(inspectEnvironment({ ...ai(), AI_DB_USER: 'reader_ai' }).errors.join('\n')).toMatch(/ai 开头/);
     expect(inspectEnvironment({ ...ai(), AI_DB_NAME: 'another_ledger' }).errors.join('\n')).toMatch(/AI_DB_NAME/);
     expect(inspectEnvironment({ ...basic(), AI_MODE: 'deepseek' }).errors.join('\n')).toMatch(/AI_DB_PASSWORD/);
   });
@@ -78,8 +79,16 @@ describe('handover environment checks', () => {
     expect(inspectEnvironment({ ...basic(), INIT_SKIP: 'true' }).warnings.join('\n')).toMatch(/跳过增量迁移/);
     expect(inspectEnvironment({ ...basic(), INIT_ENABLE: 'treu' }).errors.join('\n')).toMatch(/INIT_ENABLE/);
   });
+  test('per-request model and tool budget slots are documented and validated before startup', () => {
+    const template = fs.readFileSync(path.resolve(__dirname, '../../.env.example'), 'utf8');
+    expect(template).toMatch(/^# AI_V3_MAX_PROVIDER_CALLS=5$/m);
+    expect(template).toMatch(/^# AI_V3_MAX_TOOL_CALLS=8$/m);
+    expect(inspectEnvironment({ ...basic(), AI_V3_MAX_PROVIDER_CALLS: '20', AI_V3_MAX_TOOL_CALLS: '50' }).errors).toEqual([]);
+    expect(inspectEnvironment({ ...basic(), AI_V3_MAX_PROVIDER_CALLS: '21' }).errors.join('\n')).toMatch(/模型调用上限/);
+    expect(inspectEnvironment({ ...basic(), AI_V3_MAX_TOOL_CALLS: '51' }).errors.join('\n')).toMatch(/工具调用上限/);
+  });
   test('new environment reads fail template coverage until documented', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'live-env-coverage-'));
+    const root = fs.mkdtempSync(path.join(tempRoot, 'live-env-coverage-'));
     try {
       fs.mkdirSync(path.join(root, 'src'));
       fs.writeFileSync(path.join(root, 'app.js'), 'const value = process.env.NEW_REQUIRED_SLOT;');
@@ -88,7 +97,7 @@ describe('handover environment checks', () => {
       fs.appendFileSync(path.join(root, '.env.example'), '# NEW_REQUIRED_SLOT=optional\n');
       expect(templateIssues(root)).toEqual([]);
     } finally {
-      expect(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)).toBe(true);
+      expect(path.resolve(root).startsWith(path.resolve(tempRoot) + path.sep)).toBe(true);
       expect(path.basename(root).startsWith('live-env-coverage-')).toBe(true);
       fs.rmSync(root, { recursive: true, force: true });
     }

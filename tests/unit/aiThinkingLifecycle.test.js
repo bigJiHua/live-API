@@ -3,7 +3,7 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { createReasoningLifecycle } = require('../../src/modules/ai/service/thinkingLifecycle');
+const { createReasoningLifecycle } = require('../../src/modules/ai/service/conversation/thinkingLifecycle');
 const { fixture, calls, id } = require('../fixtures/aiV3MemoryFixture');
 
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -148,8 +148,8 @@ test('a rejected final answer never releases buffered thought text even though t
     return { role: 'assistant', content: '我已经帮你完成入账。' };
   }], { userId: 'owner', memoryStore: memoryStore() });
   f.state.config.thinking = true;
-  await expect(send(f, events)).rejects.toMatchObject({ code: 'AI_RESULT_CLAIM_MISMATCH' });
-  expect(lifecycleEvents(events).filter(item => item.state === 'completed')).toHaveLength(1);
+  await expect(send(f, events)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
+  expect(lifecycleEvents(events).filter(item => item.state === 'completed')).toHaveLength(2);
   expect(events.filter(item => item.event === 'reasoning')).toEqual([]);
   expect(JSON.stringify(events)).not.toContain('failed-private-thought');
   expect(f.state.conversationStore.append).not.toHaveBeenCalled();

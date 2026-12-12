@@ -1,4 +1,4 @@
-const { explicitMemorySearchGoal, memorySearchCompletion } = require('../../src/modules/ai/service/memorySearchCompletion');
+const { explicitMemorySearchGoal, memorySearchCompletion } = require('../../src/modules/ai/service/memory/memorySearchCompletion');
 
 const message = 'Search my saved memory for the literal text "English" and show me the matching original text.';
 const search = overrides => ({ args: { pattern: 'English', mode: 'literal' }, result: {

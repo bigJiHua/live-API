@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 
 // This reproduces a recorded tool request without a model or database fallback.
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden in card ranking replay'); }),
 }));
 jest.mock('../../src/common/config/db', () => ({
@@ -9,9 +9,9 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Live database forbidden in card ranking replay'); }),
 }));
 
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const liveDb = require('../../src/common/config/db');
 
 const id = () => crypto.randomUUID();

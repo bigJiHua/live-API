@@ -77,10 +77,13 @@ class CreditAccount {
       // H9 审计：事务内行级锁（锁卡片；若属于共享池则锁池行），串行化并发消费。
       // 锁后再校验额度（读到的都是已提交的最新账本），避免两笔并发同时通过校验。
       const [lockedCard] = await conn.execute(
-        'SELECT id, card_type, share_pool_id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
+        'SELECT id, card_type, status, share_pool_id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
         [cardId, userId]
       );
       if (!lockedCard[0]) throw new Error('卡片不存在');
+      if (lockedCard[0].status === '注销') {
+        throw new Error('该卡片已注销，不能新增流水');
+      }
       finalAccountType = lockedCard[0].card_type;
       if (finalAccountType !== 'credit') {
         throw new Error('信用卡接口仅支持信用卡流水，借记卡请使用 /account/debit');
@@ -284,10 +287,13 @@ class CreditAccount {
 
         // H9：锁目标卡（可能为新卡）+ 若为共享池则锁池行，串行化并发
         const [lockedCard] = await conn.execute(
-          'SELECT id, share_pool_id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
+          'SELECT id, share_pool_id, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
           [targetCardId, userId]
         );
         if (!lockedCard[0]) throw new Error('卡片不存在');
+        if (lockedCard[0].status === '注销' && targetCardId !== oldRecord.card_id) {
+          throw new Error('目标卡片已注销，不能将流水改到此卡');
+        }
         if (lockedCard[0].share_pool_id) {
           await conn.execute(
             'SELECT id FROM card_credit_pool WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',

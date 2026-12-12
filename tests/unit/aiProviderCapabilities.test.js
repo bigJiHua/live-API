@@ -1,9 +1,9 @@
 jest.mock('axios', () => ({ post: jest.fn() }));
 const axios = require('axios');
 const { PassThrough } = require('stream');
-const { resolveProviderCapabilities, adaptChatRequest, thinkingPreferences } = require('../../src/modules/ai/service/providerCapabilities');
-const { getConfig } = require('../../src/modules/ai/service/config');
-const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/deepseek');
+const { resolveProviderCapabilities, adaptChatRequest, thinkingPreferences } = require('../../src/modules/ai/service/core/providerCapabilities');
+const { getConfig } = require('../../src/modules/ai/service/core/config');
+const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/core/deepseek');
 const ds = 'https://api.deepseek.com';
 const glm = 'https://open.bigmodel.cn/api/paas/v4';
 const sense = 'https://token.sensenova.cn/v1';

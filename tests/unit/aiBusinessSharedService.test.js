@@ -3,8 +3,8 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Public database forbidden'); }),
 }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Public read pool forbidden'); }) }));
-const { createBusinessService } = require('../../src/modules/ai/service/businessService');
-const { AiError } = require('../../src/modules/ai/service/errors');
+const { createBusinessService } = require('../../src/modules/ai/service/business/businessService');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
 
 function fixture() {
   const stored = { id: 'proposal', kind: 'todo.complete', fields: { targetId: 'owned-todo', status: '已完成' }, previewId: 'preview' };
@@ -35,7 +35,7 @@ afterEach(() => {
 test('deployed shared service exposes no retired preview/chat entry or prompt', () => {
   const f = fixture();
   expect(Object.keys(f.service).sort()).toEqual(['actOnProposal', 'close', 'editProposal', 'executeProposal', 'getProposal', 'session']);
-  expect(Object.keys(require('../../src/modules/ai/service/businessService'))).toEqual(['createBusinessService']);
+  expect(Object.keys(require('../../src/modules/ai/service/business/businessService'))).toEqual(['createBusinessService']);
 });
 
 test('session restores owner-bound proposal state and marks only missing/expired proposals unavailable', async () => {

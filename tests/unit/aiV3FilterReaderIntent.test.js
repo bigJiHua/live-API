@@ -1,10 +1,15 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
 const { fixture, calls, final, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
-const load = name => require('../../src/modules/ai/service/' + name);
+const MODULES = { queryFilterSemantics: 'query', queryDatasetIntent: 'query', queryContext: 'query', taskContext: 'conversation', datasetCapabilities: 'query', modelToolDefinitions: 'orchestration', explicitQueryConstraints: 'prose' };
+const load = name => {
+  const group = MODULES[name];
+  if (!group) throw new Error('unknown ai service module: ' + name);
+  return require(`../../src/modules/ai/service/${group}/${name}`);
+};
 const { FILTER_FIELDS, getFilterFields, naturalFilterPermitted } = load('queryFilterSemantics');
 const { filterBasisIssue } = load('queryDatasetIntent');
-const { DATASETS } = require('../../src/modules/ai/service/datasetCapabilities');
+const { DATASETS } = require('../../src/modules/ai/service/query/datasetCapabilities');
 const inputOf = messages => JSON.parse(messages.find(item => item.role === 'user' && item.content.startsWith('TASK_INPUT:')).content.slice(11));
 const toolsOf = messages => messages.filter(item => item.role === 'tool').map(item => JSON.parse(item.content));
 const snapshot = { date: '2026-11-06', totalAsset: '14886.64', creditDebt: '5967.50', netAsset: '8919.14', recordedAt: '2026-11-06 12:00:00' };
@@ -12,7 +17,7 @@ const columnTypes = { date: 'date', totalAsset: 'money', creditDebt: 'money', ne
 const evidence = [];
 // Fixture matching follows the independent reader aliases, so a registry
 // declaration that drifts cannot silently make its own expectation pass.
-const readerSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../src/modules/ai/service/businessRead.js'), 'utf8');
+const readerSource = require('fs').readFileSync(require('path').resolve(__dirname, '../../src/modules/ai/service/business/businessRead.js'), 'utf8');
 const readerFields = Object.fromEntries([...readerSource.matchAll(/'([^']+)': \{ text: \[([^\]]*)\], order:/g)]
   .map(([, datasetId, fieldText]) => [datasetId, [...fieldText.matchAll(/'([^']+)'/g)].map(match => match[1])]));
 Object.assign(readerFields, { 'finance-monthly': [], 'finance-categories': ['category'],
@@ -50,7 +55,7 @@ function capture(name, f, result) { evidence.push({ name, queryArgs: f.repositor
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
   if (process.env.AI_FILTER_READER_INTENT_EVIDENCE_FILE) require('fs').writeFileSync(process.env.AI_FILTER_READER_INTENT_EVIDENCE_FILE,
     JSON.stringify({ mode: 'actual production createV3Service with reader-field-filter fixtures', realProviderCalls: 0, realDatabaseCalls: 0, evidence }, null, 2));
 });
@@ -118,21 +123,23 @@ test('timestamp-only dataset cannot authorize even a quoted theme as a named ent
   expect(filterBasisIssue({ datasetId: 'asset-snapshots', filter: '流动' }, { task: { mode: 'query', subject: 'asset', targetDatasetId: 'asset-snapshots' },
     message: '查询当前流动资产系统快照“流动”。' })).toMatchObject({ path: 'filter', rule: 'dataset.filter.intent' });
 });
-test('repeated unsupported topic filter fails without SQL and without a second correction', async () => {
+test('repeated unsupported topic filter receives bounded feedback and never reaches SQL', async () => {
   const f = replay('asset-snapshots', '流动', [snapshot], { repeat: true });
-  await expect(f.send('查看11月流动资产系统快照。')).rejects.toMatchObject({ code: 'AI_TOOL_ARGUMENT_INVALID' });
-  expect(f.repository.query).not.toHaveBeenCalled(); expect(f.audits.filter(entry => entry.phase === 'tool-recovery')).toHaveLength(1);
+  const result = await f.send('查看11月流动资产系统快照。');
+  expect(result.answer).toContain('查询未完成'); expect(result.datasets).toEqual([]);
+  expect(f.repository.query).not.toHaveBeenCalled(); expect(f.audits.filter(entry => entry.phase === 'tool-recovery')).toHaveLength(4);
+  expect(f.provider).toHaveBeenCalledTimes(5);
 });
 test('reader bridge covers all 23 datasets and mirrors every generic SQL text field', () => {
   expect(Object.keys(FILTER_FIELDS).sort()).toEqual(Object.keys(DATASETS).sort());
-  const source = require('fs').readFileSync(require('path').resolve(__dirname, '../../src/modules/ai/service/businessRead.js'), 'utf8');
+  const source = require('fs').readFileSync(require('path').resolve(__dirname, '../../src/modules/ai/service/business/businessRead.js'), 'utf8');
   const sqlDefinitions = [...source.matchAll(/'([^']+)': \{ text: \[([^\]]*)\], order:/g)];
   expect(sqlDefinitions).toHaveLength(18);
   for (const [, id, fieldText] of sqlDefinitions) expect(getFilterFields(id)).toEqual([...fieldText.matchAll(/'([^']+)'/g)].map(match => match[1]));
   expect(naturalFilterPermitted('asset-snapshots', '流动', { prefix: '查看流动资产系统快照' })).toBe(false);
   expect(naturalFilterPermitted('account-balances', '农业银行', { prefix: '查看当前' })).toBe(true);
   const { buildModelToolDefinitions } = load('modelToolDefinitions');
-  const { definitions } = require('../../src/modules/ai/service/v3Tools');
+  const { definitions } = require('../../src/modules/ai/service/orchestration/v3Tools');
   const definitionsForModel = buildModelToolDefinitions(definitions), branch = definitionsForModel.find(item => item.function.name === 'query_data').function.parameters.anyOf.find(item => item.properties.datasetId.enum[0] === 'asset-snapshots');
   expect(branch.properties.filter.description).toMatch(/recordedAt/); expect(branch.properties.filter.description).toMatch(/主题词不能当筛选/);
 });
@@ -208,8 +215,9 @@ test.each(['查询当前账户余额，只筛选文本包含“CNY”或“USD�
   '查询当前账户余额，文本包含“CNY”和“USD”。', '查询当前账户余额，文本包含“CNY”、"USD"以及‘HKD’。'])(
   'conflicting literal filters cannot be arbitrarily selected or bypassed with empty filter: %s', async message => {
     const f = replay('account-balances', 'CNY', [{ name: '账户', balance: '100.00', currency: 'CNY' }]);
-    await expect(f.send(message)).rejects.toMatchObject({ code: 'AI_TOOL_ARGUMENT_INVALID' });
-    expect(f.repository.query).not.toHaveBeenCalled(); expect(f.audits.filter(entry => entry.phase === 'tool-recovery')).toHaveLength(1);
+    const result = await f.send(message);
+    expect(result.answer).toContain('查询未完成'); expect(result.datasets).toEqual([]);
+    expect(f.repository.query).not.toHaveBeenCalled(); expect(f.audits.filter(entry => entry.phase === 'tool-recovery')).toHaveLength(4);
   });
 
 test.each([

@@ -4,11 +4,11 @@ jest.mock('../../src/common/config/db', () => ({
   execute: jest.fn(() => { throw new Error('Public DB forbidden in cache finalization replay'); }),
   getConnection: jest.fn(() => { throw new Error('Public DB forbidden in cache finalization replay'); }),
 }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden in cache finalization replay'); }),
 }));
 const publicDb = require('../../src/common/config/db');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
 const { fixture, final, calls, now, id } = require('../fixtures/aiV3MemoryFixture');
 const batch = (...messages) => ({ role: 'assistant', content: null, tool_calls: messages.flatMap(message => message.tool_calls) });
@@ -56,8 +56,8 @@ test('a tool call returned during cache-triggered finalization remains rejected'
   const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const f = guarded([choice({}), choice({}), choice({ filter: 'new-read' })]);
-    await expect(f.send('查看账户候选')).rejects.toMatchObject({ code: 'AI_LOOP_BLOCKED', providerCalls: 3 });
-    expect(f.provider).toHaveBeenCalledTimes(3);
+    await expect(f.send('查看账户候选')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', providerCalls: 4 });
+    expect(f.provider).toHaveBeenCalledTimes(4);
     expect(f.repository.query).toHaveBeenCalledTimes(1);
     expect(f.provider.mock.calls[2][2]).toEqual([]);
   } finally { quiet.mockRestore(); }

@@ -1,7 +1,9 @@
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：V3 金额失败纠正链重放，套件级关闭 V4 对话内短路。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
 const crypto = require('crypto');
 
 // A replay must never fall back to a paid provider or a real database connection.
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden in recorded-response replay'); }),
 }));
 jest.mock('../../src/common/config/db', () => ({
@@ -10,9 +12,9 @@ jest.mock('../../src/common/config/db', () => ({
 }));
 
 const recorded = require('../helpers/aiAmountFailureRecorded.json');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const liveDb = require('../../src/common/config/db');
 
 const id = () => crypto.randomUUID();
@@ -104,8 +106,7 @@ function fixture(packets = recorded.packets) {
   const previews = createPreviewStore({ executor, now: () => now().getTime() });
   let queue = [...packets];
   const provider = jest.fn(async (_, messages) => {
-    if (!queue.length) throw new Error('Recorded provider response queue exhausted');
-    const packet = queue.shift();
+    const packet = queue.length ? queue.shift() : packets.at(-1);
     return typeof packet === 'function' ? packet(messages) : replaceRecordedRefs(packet, messages);
   });
   const legacy = { getRuntime: () => state,
@@ -169,8 +170,8 @@ test('the actual failed three-round response becomes one account question withou
   expect(f.history.at(-2).content).toBe(recorded.userTurns.at(-1));
 });
 
-test.each(['都是农业银行 7476 那张借记卡付的', '7476', '7476那张'])(
-  'the account reply "%s" continues all three original amounts and dates into pending review cards', async accountReply => {
+test.each([['都是农业银行 7476 那张借记卡付的', true], ['7476', false], ['7476那张', false]])(
+  'the account reply "%s" preserves all three transactions and only explicit shared scope continues the batch', async (accountReply, shared) => {
   const f = fixture();
   await f.send();
   const reply = messages => {
@@ -195,14 +196,16 @@ test.each(['都是农业银行 7476 那张借记卡付的', '7476', '7476那张'
   f.setPackets([choicesCall(), reply, reply]);
   const result = await f.send(accountReply);
   captureReplay(`Offline account clarification: ${accountReply}`, result);
-  expect(result.drafts).toHaveLength(3);
-  expect(result.drafts.map(draft => draft.amount)).toEqual(['30.82', '20.40', '123.60']);
-  expect(result.drafts.every(draft => draft.transDate === '2026-11-08' && draft.accountId === 'offline-card-7476' && draft.status === 'pending')).toBe(true);
-  expect(f.legacy.prepareTransactionProposal).toHaveBeenCalledTimes(3);
-  expect(f.legacy.persistTransactionBatch).toHaveBeenCalledTimes(1);
+  expect(result.pendingTask.status).toBe(shared ? 'awaiting_confirmation' : 'awaiting_input');
+  expect(result.pendingTask.items.map(item => item.fields.amount)).toEqual(['30.82', '20.40', '123.60']);
+  expect(result.pendingTask.items.every(item => item.fields.transDate === '2026-11-08' &&
+    item.missingFields.includes(shared ? '续接确认' : '账户'))).toBe(true);
+  expect(result.drafts).toBeUndefined();
+  expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
+  expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
   expect(f.legacy.commitDraft).not.toHaveBeenCalled();
   expect(f.state.conversationStore.appendFailure).not.toHaveBeenCalled();
-  expect(f.history.at(-1).business.pendingTransactions.status).toBe('cleared');
+  if (shared) expect(f.history.at(-1).business.pendingTransactions.supplementSources.at(-1)).toMatchObject({ text: accountReply, itemIndexes: [0, 1, 2] });
 });
 
 test('missing evidence cannot recover a made-up amount from untrusted intermediate assistant text', async () => {
@@ -212,7 +215,9 @@ test('missing evidence cannot recover a made-up amount from untrusted intermedia
   output.proposals[0].fields.amount = '999.99';
   packets[2] = json(output);
   const f = fixture(packets);
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_AMOUNT_NOT_EXPLICIT' });
+  const result = await f.send();
+  expect(result.pendingTask.items[0]).toMatchObject({ fields: { amount: null }, missingFields: expect.arrayContaining(['金额']) });
+  expect(result.draft).toBeUndefined();
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();
   expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });

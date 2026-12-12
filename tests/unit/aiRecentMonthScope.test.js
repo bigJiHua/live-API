@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
-const { explicitPeriod, buildQueryContext, resolveQueryArgs, sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/queryContext');
-const { buildTaskContext } = require('../../src/modules/ai/service/taskContext');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+const { explicitPeriod, buildQueryContext, resolveQueryArgs, sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/query/queryContext');
+const { buildTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
 const today = '2026-11-08';
 
 test.each(['最近三个月', '最近3个月', '近三个月', '近 3 个 月', '最近三月', '过去三个月', '最近三个月，截至今天'])

@@ -1,13 +1,14 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
-const { fixture, calls, final, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
-const { buildTaskContext, sanitizeTaskContext } = require('../../src/modules/ai/service/taskContext');
-const { buildQueryTaskBindings } = require('../../src/modules/ai/service/queryTaskBindings');
-const { extractExplicitQueryConstraints } = require('../../src/modules/ai/service/explicitQueryConstraints');
-const { stripVerifiedShortDates, normalizeVerifiedDateRanges } = require('../../src/modules/ai/service/queryDateProse');
-const { normalizeAccountDisplayOrder } = require('../../src/modules/ai/service/queryDisplayOrder');
-const { filterBasisIssue } = require('../../src/modules/ai/service/queryDatasetIntent');
-const { DATASETS } = require('../../src/modules/ai/service/datasetCapabilities');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Real provider forbidden'); }) }));
+const { fixture: baseFixture, calls, final, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const { buildTaskContext, sanitizeTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
+const { buildQueryTaskBindings } = require('../../src/modules/ai/service/query/queryTaskBindings');
+const { extractExplicitQueryConstraints } = require('../../src/modules/ai/service/prose/explicitQueryConstraints');
+const { stripVerifiedShortDates, normalizeVerifiedDateRanges } = require('../../src/modules/ai/service/prose/queryDateProse');
+const { normalizeAccountDisplayOrder } = require('../../src/modules/ai/service/query/queryDisplayOrder');
+const { filterBasisIssue } = require('../../src/modules/ai/service/query/queryDatasetIntent');
+const { DATASETS } = require('../../src/modules/ai/service/query/datasetCapabilities');
 const specs = require('./fixtures/aiV3DatasetIntentScenarios.json'), evidence = [], today = '2026-11-09';
 const taskInput = messages => JSON.parse(messages.find(item => item.role === 'user' && item.content.startsWith('TASK_INPUT:')).content.slice(11));
 const toolResults = messages => messages.filter(item => item.role === 'tool').map(item => JSON.parse(item.content));
@@ -62,12 +63,12 @@ beforeEach(() => { errorSpy = jest.spyOn(console, 'error').mockImplementation(()
 afterEach(() => errorSpy.mockRestore());
 
 test.each(Object.entries(specs).filter(([id]) => /^N\d\d$/.test(id)))('authoritative normal scenario target and finance defaults: %s', (id, spec) => {
-  const queryContext = require('../../src/modules/ai/service/queryContext').buildQueryContext({ message: spec.message, today });
+  const queryContext = require('../../src/modules/ai/service/query/queryContext').buildQueryContext({ message: spec.message, today });
   const task = buildTaskContext({ message: spec.message, today, queryContext });
   expect(task).toMatchObject({ mode: 'query', targetDatasetId: spec.datasetId, requireFreshQuery: true });
   if (spec.sort && spec.datasetId.startsWith('finance-')) expect(task.querySort).toBe(spec.sort);
   const follow = buildTaskContext({ message: specs['F' + id.slice(1)].message, today, previous: task,
-    queryContext: require('../../src/modules/ai/service/queryContext').buildQueryContext({ message: specs['F' + id.slice(1)].message, today, previous: queryContext }) });
+    queryContext: require('../../src/modules/ai/service/query/queryContext').buildQueryContext({ message: specs['F' + id.slice(1)].message, today, previous: queryContext }) });
   expect(follow).toMatchObject({ targetDatasetId: spec.datasetId, requireFreshQuery: true });
   expect(follow.querySort).toBe(task.querySort);
 });
@@ -107,7 +108,7 @@ test('real F14 old empty prose triggers one forced fresh-query recovery', async 
 });
 test('provider refusing fresh read cannot persist its stale zero-record answer or exceed five calls', async () => {
   const f = setup(() => final({ answer: '仍然0条，没有记录。' }));
-  await expect(f.send(specs.N14.message)).rejects.toMatchObject({ code: 'AI_QUERY_EVIDENCE_REQUIRED' }); capture('fresh-refused', f);
+  await expect(f.send(specs.N14.message)).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' }); capture('fresh-refused', f);
   expect(queryArgs(f)).toEqual([]); expect(f.state.conversationStore.append).not.toHaveBeenCalled(); expect(f.provider.mock.calls.length).toBeLessThanOrEqual(5); noWrites(f);
 });
 test('explanatory followup and greeting do not force queries', async () => {
@@ -325,7 +326,7 @@ test('unknown monthly chart fields remain a strict error even after valid source
     : calls('query_data', { datasetId: 'finance-monthly' }));
   // Analysis keeps the existing generation path so known grounded shortcut
   // does not complete before the invalid chart can be tested.
-  await expect(f.send('查询6月收入和支出月度汇总，分析变化，给柱状图。')).rejects.toMatchObject({ code: 'AI_CHART_INVALID' });
+  await expect(f.send('查询6月收入和支出月度汇总，分析变化，给柱状图。')).rejects.toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED' });
 });
 test('explicit single-expense monthly chart keeps only the requested expense axis', async () => {
   const f = setup((_, messages, __, options) => options.json ? final({ answer: '支出图。', chart: { datasetId: 'finance-monthly', type: 'bar', xKey: 'month', yKeys: ['expense'], title: '支出图' } })
@@ -346,7 +347,7 @@ test('service keeps complete MM-DD list lines and continues dropping invented nu
 });
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled(); expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
   if (process.env.AI_DATASET_INTENT_REPORT) require('fs').writeFileSync(process.env.AI_DATASET_INTENT_REPORT,
     JSON.stringify({ at: new Date().toISOString(), mode: process.env.AI_DATASET_INTENT_MODE || 'after', providerCalls: 0, databaseQueries: 0, productionWrites: 0, evidence }, null, 2) + '\n');
 });

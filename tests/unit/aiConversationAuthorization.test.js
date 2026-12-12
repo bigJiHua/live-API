@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { createDataGrantStore, DOMAIN_LABELS } = require('../../src/modules/ai/service/dataGrant');
+const { createDataGrantStore, DOMAIN_LABELS } = require('../../src/modules/ai/service/business/dataGrant');
 const crypto = require('crypto');
 const first = crypto.randomUUID(), second = crypto.randomUUID();
 function setup() {

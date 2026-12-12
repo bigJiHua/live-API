@@ -1,4 +1,4 @@
-const { createResponseValidation, limitAnswer } = require('../../src/modules/ai/service/responseValidation');
+const { createResponseValidation, limitAnswer } = require('../../src/modules/ai/service/orchestration/responseValidation');
 
 test.each(['chat', 'analysis'])('open scene begins as prose and cannot accept model routing flags: %s', mode => {
   const policy = createResponseValidation(mode);

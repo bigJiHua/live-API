@@ -1,4 +1,4 @@
-const { selectHistoryTurns, buildHistoryContext } = require('../../src/modules/ai/service/historyContext');
+const { selectHistoryTurns, buildHistoryContext } = require('../../src/modules/ai/service/conversation/historyContext');
 const date = '2026-11-08';
 const user = (id, text = '用的借记卡') => ({ role: 'user', turnId: id, content: text, sourceDate: date });
 const answer = (id, text, failure) => ({ role: 'assistant', turnId: id, content: text, ...(failure ? { failure: { code: failure } } : {}) });

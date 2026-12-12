@@ -2,9 +2,9 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
   getConnection: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
 jest.mock('axios', () => ({ post: jest.fn(() => { throw new Error('Paid search forbidden'); }) }));
 const { createEvalFixture } = require('../eval/offlineHarness');
-const { createWebSearchTools } = require('../../src/modules/ai/service/webSearchTools');
-const { getConfig } = require('../../src/modules/ai/service/config');
-const { createResponseValidation } = require('../../src/modules/ai/service/responseValidation');
+const { createWebSearchTools } = require('../../src/modules/ai/service/search/webSearchTools');
+const { getConfig } = require('../../src/modules/ai/service/core/config');
+const { createResponseValidation } = require('../../src/modules/ai/service/orchestration/responseValidation');
 const env = { NODE_ENV: 'test', AI_MODE: 'deepseek', AI_BASE_URL: 'https://model.example.com', AI_API_KEY: 'fixture-model-key',
   AI_DB_HOST: 'localhost', AI_DB_NAME: 'isolated', AI_DB_USER: 'fixture-readonly', AI_DB_PASSWORD: 'fixture-password' };
 const searchEnv = { ...env, AI_WEB_SEARCH_ENABLED: 'true', AI_SEARCH_BASE_URL: 'https://api.deepseek.com', AI_SEARCH_PROVIDER: 'deepseek', AI_SEARCH_API_KEY: 'fixture-site-secret' };
@@ -29,15 +29,29 @@ test('getConfig→V3→search runner preserves source config and daily reservati
   expect(receipts(f)[0]).toMatchObject({ status: 'ok', untrusted: true });
   expect(f.provider.mock.calls[0][2].some(item => item.function.name === 'web_search')).toBe(true);
 });
-test.each([undefined, 'operate'])('mode %s denies forced search before external calls', async mode => {
-  const f = searchFixture(caseDef({ mode }));
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_TOOL_DENIED' });
+// 2026-12-12 对话模式合并（PLAN_AI_MODE_MERGE_ENTRY_AUTH_20261212）：联网是独立开关，不再看模式。
+// 此前 operate 与业务链一样被场景门挡下；现在只有不带 mode 的业务链（旧版 APP）仍不联网。
+test.each([undefined])('mode %s corrects unavailable search before external calls', async mode => {
+  const f = searchFixture(caseDef({ mode, final: { answer: '本轮未联网查询，请先启用对应能力。' } }));
+  const result = await f.send();
+  expect(result.answer).toContain('未联网查询');
+  expect(receipts(f).some(item => item.code === 'AI_TOOL_DENIED' && item.recovery === 'AI_REVISE')).toBe(true);
   expect(f.client).not.toHaveBeenCalled(); expect(f.reserve).not.toHaveBeenCalled();
   expect(f.provider.mock.calls[0][2].some(item => item.function.name === 'web_search')).toBe(false);
 });
+test('operate 模式开了联网开关即可搜索，来源、预算字段与闲聊模式一致', async () => {
+  const f = searchFixture(caseDef({ mode: 'operate' }));
+  const result = await f.send();
+  expect(f.provider.mock.calls[0][2].some(item => item.function.name === 'web_search')).toBe(true);
+  expect(f.reserve).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }));
+  expect(f.client).toHaveBeenCalledTimes(1);
+  expect(result.datasets).toEqual([]);
+  expect(result.answer).toContain(source.url);
+});
 test('without configured search source a forced search fails closed', async () => {
-  const f = searchFixture(caseDef(), getConfig(env));
-  await expect(f.send()).rejects.toMatchObject({ code: 'AI_TOOL_DENIED' });
+  const f = searchFixture(caseDef({ final: { answer: '本轮未联网查询，请先配置搜索能力。' } }), getConfig(env));
+  const result = await f.send();
+  expect(result.answer).toContain('未联网查询');
   expect(f.client).not.toHaveBeenCalled(); expect(f.reserve).not.toHaveBeenCalled();
 });
 test('unconfigured and partially configured search preserve serialized provider messages, tools and options', async () => {
@@ -45,7 +59,17 @@ test('unconfigured and partially configured search preserve serialized provider 
   const first = searchFixture(def, getConfig(env));
   const second = searchFixture(def, getConfig({ ...env, AI_SEARCH_PROVIDER: 'deepseek' }));
   await first.send(); await second.send();
-  const requestBytes = f => JSON.stringify(f.provider.mock.calls.map(call => call.slice(1)));
+  const requestBytes = f => {
+    // Source refs are intentionally fresh per request. Normalize ONLY concrete
+    // refs, preserving distinct/repeated bindings and every other serialized
+    // message, tool definition and provider option byte.
+    const refs = new Map();
+    return JSON.stringify(f.provider.mock.calls.map(call => call.slice(1)))
+      .replace(/\bbsrc_[a-f0-9]{16}\b/g, ref => {
+        if (!refs.has(ref)) refs.set(ref, `fixture_budget_source_${refs.size}`);
+        return refs.get(ref);
+      });
+  };
   expect(requestBytes(second)).toBe(requestBytes(first));
   expect(requestBytes(first)).not.toContain('web_search');
 });
@@ -85,7 +109,7 @@ test('external search cannot set private claims scope or become a dataset', () =
 });
 
 test('external numbers cannot validate a ledger claim or construct a chart dataset', async () => {
-  const { scrubModelProse } = require('../../src/modules/ai/service/v3AnswerPresentation');
+  const { scrubModelProse } = require('../../src/modules/ai/service/orchestration/v3AnswerPresentation');
   const { DATASETS } = require('../eval/offlineHarness');
   const f = searchFixture(); f.client.mockResolvedValue({ results: [{ ...source, snippet: '外部数字999999.99元' }] });
   const result = await f.send();

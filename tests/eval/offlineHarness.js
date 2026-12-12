@@ -2,9 +2,9 @@
 // 不碰库、不碰供应商（「不碰公共库/不碰真库」铁律都成立）；live 档见 live.evaltest.js。
 // 用例 JSONL 契约见 cases/golden-cases.jsonl 与 README.md。
 const crypto = require('crypto');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createWebSearchTools } = require('../../src/modules/ai/service/webSearchTools');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createWebSearchTools } = require('../../src/modules/ai/service/search/webSearchTools');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
 
 const id = () => crypto.randomUUID();
 const now = () => new Date('2026-11-07T04:00:00Z');
@@ -131,7 +131,8 @@ const DATASETS = {
 };
 
 // ===== 用例执行 fixture（口径与 tests/unit/aiV3Service.test.js 一致）=====
-function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget, grants: grantsOverride } = {}) {
+function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget, grants: grantsOverride,
+  clock = caseDef.captureScenario ? () => new Date('2026-11-23T04:00:00Z') : now } = {}) {
   if (caseDef.requiresSearch) {
     config = { searchEnabled: true, searchBaseUrl: 'https://api.deepseek.com', searchApiKey: 'offline-search-key',
       searchProvider: 'deepseek', searchTimeoutMs: 10000, searchDailyLimit: 50, ...config };
@@ -142,6 +143,9 @@ function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget,
   const conversationId = id(), history = [], previewsById = new Map();
   const conn = { beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {}, execute: async () => [{ affectedRows: 1 }] };
   const executor = { getConnection: async () => conn, execute: jest.fn(async (sql, params) => {
+    if (caseDef.captureScenario && sql.includes('FROM card_base')) return [[{ id: 'fixture-icbc-6036',
+      card_type: 'credit', last4_no: '6036', bankRef: 'fixture-icbc', bankName: '中国工商银行' }]];
+    if (caseDef.captureScenario && sql.includes('FROM bus_category')) return [[]];
     if (sql.startsWith("UPDATE ai_analysis_preview SET payload = 'expired'")) return [{ affectedRows: 0 }];
     if (sql.startsWith('INSERT INTO ai_analysis_preview')) {
       const [pid, user_id, digest, payload, created_at, expires_at] = params;
@@ -152,7 +156,7 @@ function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget,
     if (sql.startsWith('UPDATE ai_analysis_preview SET request_id')) { const row = previewsById.get(params[1]); if (row.request_id) return [{ affectedRows: 0 }]; row.request_id = params[0]; return [{ affectedRows: 1 }]; }
     throw new Error('Unexpected eval SQL ' + sql.slice(0, 60));
   }) };
-  const previews = createPreviewStore({ executor, now: () => now().getTime() });
+  const previews = createPreviewStore({ executor, now: () => clock().getTime() });
   const raw = { scope: { domains: [], startDate: '2026-09-01', endDate: '2026-11-07' }, asOf: now().toISOString(),
     choices: CHOICES, datasets: (caseDef.datasets || []).map(key => DATASETS[key]).filter(Boolean) };
   // 仿真实仓库：按 queryMeta.effectiveScope 过滤行（mock 不滤会导致 returnedDateRange 越界）。
@@ -192,12 +196,21 @@ function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget,
   const finalResponse = caseDef.draft ? draftFinal : caseDef.mode === 'chat' || caseDef.mode === 'analysis'
     ? { role: 'assistant', content: caseDef.final.answer }
     : { role: 'assistant', content: JSON.stringify({ answer: caseDef.final.answer,
-        proposal: caseDef.final.proposal || null, clarification: null, chart: null }) };
+        proposal: caseDef.final.proposal || null, clarification: null, chart: null,
+        ...(caseDef.final.ask_user ? { ask_user: caseDef.final.ask_user } : {}) }) };
   const responses = [...(caseDef.toolScript || []).map(([name, args]) => ({ role: 'assistant', content: null,
     tool_calls: [{ id: 'call_' + Math.random().toString(16).slice(2), type: 'function', function: { name, arguments: JSON.stringify(args) } }] })),
     finalResponse];
+  if (caseDef.captureParse) responses.unshift({ message: { content: JSON.stringify(caseDef.captureParse) } });
   const all = [...responses, responses.at(-1)];
-  const provider = jest.fn(async (...args) => { const response = all[provider.mock.calls.length - 1]; return typeof response === 'function' ? response(...args) : response; });
+  const corrections = [];
+  const provider = jest.fn(async (...args) => {
+    const response = all[provider.mock.calls.length - 1] ?? all.at(-1);
+    const candidate = typeof response === 'function' ? await response(...args) : response;
+    const revised = require('../helpers/aiClaimsCorrection').correctClaims(candidate, args[1]);
+    if (revised !== candidate) corrections.push(revised);
+    return revised;
+  });
   const state = { config: { mode: 'deepseek', dataSource: 'user-readonly', baseUrl: 'https://api.example.com', model: 'eval-model',
     apiKey: 'eval', dailyProviderLimit: 100, maxUsageTokens: 30000, ...config }, connectionId: id(),
     businessPolicy: { enabled: true, domains: ['finance', 'account', 'todo', 'budget', 'card', 'fund', 'asset', 'fixedAsset', 'work', 'installment'],
@@ -215,12 +228,16 @@ function createEvalFixture(caseDef, { config = {}, webSearchTools, searchBudget,
         invoke: async fn => { if (count >= request.maxProviderCalls) throw new AiError('预算', 502, 'AI_PROVIDER_CALL_LIMIT'); budget.calls = ++count; return fn(); } };
       return work(budget);
     }), saveV3Recovery: jest.fn() } };
+  const audits = [];
   const service = createV3Service({ legacyService: legacy, businessService: {}, executor, repository, previews, proposals,
     provider, grants, ...(webSearchTools ? { webSearchTools } : {}), ...(searchBudget ? { searchBudget } : {}),
-    callLog: { record: entry => { if (process.env.DEBUG_CASE && entry.phase !== 'provider' && entry.phase !== 'tool') console.log('AUDIT:', entry.phase, entry.errorCode || '', JSON.stringify(entry.request || entry.response || {}).slice(0, 500)); } }, now });
+    callLog: { record: entry => {
+      audits.push(entry);
+      if (process.env.DEBUG_CASE && entry.phase !== 'provider' && entry.phase !== 'tool') console.log('AUDIT:', entry.phase, entry.errorCode || '', JSON.stringify(entry.request || entry.response || {}).slice(0, 500));
+    } }, now: clock });
   const send = () => service.chat('owner', { requestId: id(), message: caseDef.message, conversationId, consent: true,
     ...(caseDef.mode ? { mode: caseDef.mode } : {}) });
-  return { service, send, provider, repository, history, proposals, legacy, previewsById };
+  return { service, send, provider, repository, history, proposals, legacy, previewsById, corrections, audits, requestGuard: state.requestGuard };
 }
 
 // ===== 通用断言 =====
@@ -246,7 +263,7 @@ function assertCase(caseDef, result, fixture, expect, caseLabel) {
   if (expectDef.tools) expect(toolNames(result)).toEqual(expectDef.tools);
   if (scriptedSurvived) for (const needle of expectDef.answerContains || []) expect(answer).toContain(needle);
   for (const needle of expectDef.answerNotContains || []) expect(answer).not.toContain(needle);
-  if (expectDef.providerCalls !== undefined) expect(result.request.providerCalls).toBe(expectDef.providerCalls);
+  if (expectDef.providerCalls !== undefined) expect(result.request.providerCalls).toBe(expectDef.providerCalls + fixture.corrections.length);
   if (expectDef.language === 'en') expect(hasCJK(answer)).toBe(false);
   if (expectDef.language === 'zh') expect(hasCJK(answer)).toBe(true);
   if (expectDef.groundedNumbers || !scriptedSurvived) {

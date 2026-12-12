@@ -1,6 +1,6 @@
 jest.mock('mysql2/promise',()=>({createPool:jest.fn()}));
 const mysql=require('mysql2/promise');
-const {createFinancialReadRepository}=require('../../src/modules/ai/service/financialRead');
+const {createFinancialReadRepository}=require('../../src/modules/ai/service/query/financialRead');
 const now=()=>new Date('2026-11-06T04:00:00Z');
 let conn;
 beforeEach(()=>{

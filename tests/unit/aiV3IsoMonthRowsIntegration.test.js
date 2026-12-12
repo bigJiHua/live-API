@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Live DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Live DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Live provider forbidden');})}));
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Live provider forbidden');})}));
 const {fixture,final,calls}=require('../fixtures/aiV3MemoryFixture');
 const record={"message":"查询2025年11月8日至2026年11月9日收入与支出的逐月汇总，最多展示50个月。如范围被限制，请保留原请求与实际范围的说明。"};
 const output={
@@ -172,5 +172,5 @@ test('actual combined V3 service preserves all 8 correct ISO-month/count rows in
   expect(result.answer).not.toMatch(/最多12个月窗口|范围被系统规范/);
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

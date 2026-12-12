@@ -1,7 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Real database forbidden'); }), getConnection: jest.fn(() => { throw Error('Real database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Real provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw Error('Real provider forbidden'); }) }));
 const { fixture, final, calls, now } = require('./fixtures/aiV3DatasetIntentFixture.cjs');
-const load = name => require('../../src/modules/ai/service/' + name);
+const MODULES = { queryContext: 'query', taskContext: 'conversation' };
+const load = name => require(`../../src/modules/ai/service/${MODULES[name]}/${name}`);
 const { explicitPeriod, buildQueryContext } = load('queryContext');
 const { buildTaskContext } = load('taskContext');
 const capture = require('./fixtures/aiV3ScopeMonthReferenceCases.json');
@@ -78,6 +79,6 @@ test.each([capture.modelArgs, { datasetId: 'asset-snapshots', limit: 1 }, { data
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
   if (process.env.AI_X17_SCOPE_EVIDENCE_FILE) require('fs').writeFileSync(process.env.AI_X17_SCOPE_EVIDENCE_FILE, JSON.stringify({ realProviderCalls: 0, realDatabaseCalls: 0, evidence }, null, 2));
 });

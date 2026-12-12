@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw Error('Live DB forbidden'); }) }));
-const { validFundAmountClaims, fundQueryFacts } = require('../../src/modules/ai/service/queryFundProse');
-const { scrubModelProse, buildQueryAnswer } = require('../../src/modules/ai/service/v3AnswerPresentation');
+const { validFundAmountClaims, fundQueryFacts } = require('../../src/modules/ai/service/prose/queryFundProse');
+const { scrubModelProse, buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3AnswerPresentation');
 
 const scope = { startDate: '2023-11-12', endDate: '2026-11-12' };
 function history() {

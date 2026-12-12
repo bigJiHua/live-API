@@ -12,6 +12,8 @@ logs/ai-evidence-*/
 tests/real/
 # 测试生成的 OCR 验收图片
 tests/fixtures/ocr-*.png
+# 真实记账原话捕获黄金集（含本人原话/卡尾号，禁止提交；本地评测仍引用）
+tests/eval/cases/capture-golden-cases.jsonl
 # 真实验收捕获的 fixture（含本人卡清单/额度/收支/还款/资产/偏好记忆，禁止提交；本地测试仍引用）
 tests/fixtures/aiCardBillChartPaidRegression.json
 tests/fixtures/aiCardCountRankCaptured.json

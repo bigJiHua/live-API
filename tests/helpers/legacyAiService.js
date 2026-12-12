@@ -1,13 +1,13 @@
 // Explicit retired-chat fixture. Never imported by production or current V3 factories.
 // Shared draft/settings/OCR/execution methods remain the actual production instance.
 const { AsyncLocalStorage } = require('async_hooks');
-const { requestSchema, validate, todayShanghai } = require('../../src/modules/ai/service/validation');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { createFinancialWorkflow } = require('../../src/modules/ai/service/financialWorkflow');
-const { getTools, executeTool } = require('../../src/modules/ai/service/tools');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
-const { normalizeTransactionAmount } = require('../../src/modules/ai/service/transactionInput');
-const { assertContinuable, supplementFields } = require('../../src/modules/ai/service/transactionContinuation');
+const { requestSchema, validate, todayShanghai } = require('../../src/modules/ai/service/business/validation');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { createFinancialWorkflow } = require('../../src/modules/ai/service/business/financialWorkflow');
+const { getTools, executeTool } = require('../../src/modules/ai/service/query/tools');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
+const { normalizeTransactionAmount } = require('../../src/modules/ai/service/business/transactionInput');
+const { assertContinuable, supplementFields } = require('../../src/modules/ai/service/business/transactionContinuation');
 
 function withLegacyAiService(service, { env = {}, repository, chat, draftStore, conversationStore,
   financialRepository, candidateStore, writeDb, now = () => new Date(), callLog = { record() {} } }) {

@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('No public database'); }),
   getConnection: jest.fn(() => { throw new Error('No public database'); }) }));
 const crypto = require('crypto');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
 
 test('legacy private-text budget redacts complete credentials and identifiers before slicing', () => {
   const secret = 'credentialBoundaryLongSecret0123456789', internalId = 'internalIdentityBoundary0123456789';

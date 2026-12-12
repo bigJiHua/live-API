@@ -3,7 +3,7 @@ jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error
 const express=require('express');
 const {randomUUID}=require('crypto');
 const {createAiRouter}=require('../../src/modules/ai/api');
-const {AiError}=require('../../src/modules/ai/service/errors');
+const {AiError}=require('../../src/modules/ai/service/core/errors');
 let server,base,state;
 const conversationId=randomUUID(), requestId=randomUUID(), draftId=randomUUID();
 const agent={chat:jest.fn()}, service={getConversationSync:jest.fn(async(owner,id,since)=>{

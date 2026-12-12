@@ -1,4 +1,4 @@
-const {sourceCurrencyIssues:issues,normalizeSourceCurrencyClaims:normalize}=require('../../src/modules/ai/service/querySourceCurrencyClaims');
+const {sourceCurrencyIssues:issues,normalizeSourceCurrencyClaims:normalize}=require('../../src/modules/ai/service/claims/querySourceCurrencyClaims');
 const capture=require('./fixtures/aiSourceCurrencyCapturedCase.json');
 const source=()=>structuredClone(capture.dataset),pass=(text,data=[source()])=>expect(issues(text,data)).toEqual([]),fail=(text,data=[source()])=>expect(issues(text,data).length).toBeGreaterThan(0);
 function complete(){const d=source();d.rows=Array.from({length:3},(_,index)=>({...d.rows[0],date:'2026-06-'+String(18+index).padStart(2,'0')}));

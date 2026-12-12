@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { buildTaskContext } = require('../../src/modules/ai/service/taskContext');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { buildTaskContext } = require('../../src/modules/ai/service/conversation/taskContext');
 const make = () => {
   const executor = { execute: jest.fn(async sql => sql.startsWith('SELECT id FROM ai_conversation') ? [[{ id: 'conversation' }]]
     : sql.startsWith('SELECT id FROM ai_message') ? [[]] : [{ affectedRows: 1 }]) };
@@ -54,6 +54,6 @@ test('local history restores at most three actual draft identities without addin
     { id: 11, role: 'user', content: '三笔消费', meta: { turnId: 'three_drafts' } }]]);
   const history = (await store.open('owner', 'conversation')).history;
   expect(history[1].draftIds).toEqual(['draft_one', 'draft_two', 'draft_three']);
-  const { selectHistoryTurns } = require('../../src/modules/ai/service/historyContext');
+  const { selectHistoryTurns } = require('../../src/modules/ai/service/conversation/historyContext');
   expect(JSON.stringify(selectHistoryTurns(history))).not.toMatch(/draft_one|draft_two|draft_three/);
 });

@@ -9,8 +9,8 @@ jest.mock('axios', () => ({
   post: jest.fn(() => { throw new Error('OCR persistence tests must not call a provider'); }),
 }));
 
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { createDraftStore } = require('../../src/modules/ai/service/drafts');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { createDraftStore } = require('../../src/modules/ai/service/business/drafts');
 const db = require('../../src/common/config/db');
 const mysql = require('mysql2/promise');
 const axios = require('axios');
@@ -127,7 +127,8 @@ test('OCR history uses the recent four user turns while display messages retain 
     .toEqual(['识别账单3', '识别账单4', '识别账单5', '识别账单6']);
   expect(opened.history).toHaveLength(8);
   expect(opened.history.filter(item => item.role === 'assistant').every(item => item.content.includes('recognizedCount'))).toBe(true);
-  expect((await f.store.messages(OWNER, CONVERSATION, 2)).map(item => item.content)).toEqual(['识别账单1', '请核对原图1']);
+  // 追加180（S5c）：messages() 超限改取最近行——最新 2 条为最后一组 OCR 对与独立卡消息。
+  expect((await f.store.messages(OWNER, CONVERSATION, 2)).map(item => item.content)).toEqual(['请核对原图6', '独立卡片操作']);
 });
 
 test('an OCR turn without a new draft clears the preceding draft pointer while a text follow-up retains it', async () => {

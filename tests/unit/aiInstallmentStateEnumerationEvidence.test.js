@@ -1,5 +1,5 @@
-const { normalizeInstallmentSavedStateClaims } = require('../../src/modules/ai/service/queryInstallmentStateClaims');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { normalizeInstallmentSavedStateClaims } = require('../../src/modules/ai/service/claims/queryInstallmentStateClaims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 
 // Anonymous saved-state data. Reading historical state never proves execution.
 function datasets() {

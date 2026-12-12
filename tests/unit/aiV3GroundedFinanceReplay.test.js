@@ -1,13 +1,13 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
 const { fixture, calls, final, now } = require('../fixtures/aiV3MemoryFixture');
 const scope = { startDate: '2026-06-01', endDate: '2026-06-30' };
 const input = messages => JSON.parse(messages.find(item => item.content?.startsWith('TASK_INPUT:\n')).content.slice(12));
-function setup({ rankingComplete = true } = {}) {
+function setup({ rankingComplete = true, finalAnswer = '' } = {}) {
   const select = (_, messages, __, options) => {
-    if (options.json) return final({ answer: '' });
+    if (options.json) return final({ answer: finalAnswer });
     const task = input(messages).taskContext;
-    if (messages.some(item => item.role === 'tool')) return final({ answer: '' });
+    if (messages.some(item => item.role === 'tool')) return final({ answer: finalAnswer });
     return calls('query_data', { datasetId: task.metric === 'transaction-max' ? 'finance-transactions' : 'finance-monthly',
       ...scope, direction: task.metric === 'transaction-max' ? 'expense' : 'both', sort: task.metric === 'transaction-max' ? 'amountDesc' : 'dateDesc' });
   };
@@ -26,7 +26,7 @@ function setup({ rankingComplete = true } = {}) {
           { key: 'expense', label: '支出', type: 'money' }, { key: 'count', label: '笔数', type: 'number' }, { key: 'unpricedCount', label: '未定价笔数', type: 'number' }],
       policy: '固定独立财务事实', asOf: now().toISOString(), truncated: detail,
       queryMeta: { version: 1, queryId: args.queryId, datasetId: args.datasetId, requestedScope: scope, effectiveScope: scope,
-        filters: { direction: detail ? 'expense' : 'both', text: '' }, sort: detail ? 'amountDesc' : 'monthAsc',
+        filters: { direction: detail ? 'expense' : 'both', text: args.filter || '' }, sort: detail ? 'amountDesc' : 'monthAsc',
         matchedRowCount: detail ? 153 : 1, returnedRowCount: 1, sourceRecordCount: summary.count,
         rowsComplete: !detail, summaryComplete: true, rankingComplete, returnedDateRange: null, asOf: now().toISOString() },
     }] };
@@ -55,4 +55,42 @@ test('an unproven extreme continues the ordinary model workflow instead of decla
   expect(result.request.providerCalls).toBe(3);
   expect(result.datasets[0].queryMeta.rankingComplete).toBe(false);
   expect(f.provider.mock.calls[2][2]).toEqual([]);
+});
+
+describe('enabled non-capture fast paths', () => {
+  const original = { ...process.env };
+  beforeAll(() => {
+    process.env.AI_FASTPATH_QUERY_ZERO_MODE = 'on';
+    process.env.AI_FASTPATH_QUERY_GROUNDED = '1';
+  });
+  afterAll(() => {
+    process.env.AI_FASTPATH_QUERY_ZERO_MODE = original.AI_FASTPATH_QUERY_ZERO_MODE;
+    process.env.AI_FASTPATH_QUERY_GROUNDED = original.AI_FASTPATH_QUERY_GROUNDED;
+  });
+
+  test('zero-model chart has no provider audit row', async () => {
+    const f = setup();
+    const result = await f.send('查询6月份月度收支汇总，给我折线图。');
+    expect(result.request).toMatchObject({ providerCalls: 0, zeroModel: true });
+    expect(result.chart.type).toBe('line');
+    expect(f.audits.some(entry => entry.phase === 'provider')).toBe(false);
+  });
+
+  test('monthly explicit category reaches the read and its receipt without a model call', async () => {
+    const f = setup({ finalAnswer: '这是筛选下的收支结果。' });
+    const result = await f.send('查询6月份月度收支汇总，只要餐饮。');
+    expect(f.repository.query).toHaveBeenCalledTimes(1);
+    expect(f.repository.query.mock.calls[0][1]).toMatchObject({ filter: '餐饮' });
+    expect(result.datasets[0].queryMeta.filters.text).toBe('餐饮');
+    expect(result.request).toMatchObject({ providerCalls: 0, zeroModel: true });
+  });
+
+  test('a complete query does not consume the separate requested blessing', async () => {
+    const f = setup({ finalAnswer: '祝你生日快乐！' });
+    const result = await f.send('查询6月份月度收支汇总。再给我一句生日祝福。');
+    expect(result.answer).toContain('祝你生日快乐');
+    expect(f.repository.query).toHaveBeenCalledTimes(1);
+    expect(f.provider).toHaveBeenCalledTimes(2);
+    expect(f.audits.some(entry => entry.phase === 'grounded-done')).toBe(false);
+  });
 });

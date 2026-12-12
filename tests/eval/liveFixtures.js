@@ -1,6 +1,6 @@
 // Live-eval-only fixtures. No production pool or shared real-suite fixture changes.
 const crypto = require('crypto');
-const { canonical, moneyLiterals } = require('../../src/modules/ai/service/v3Evidence');
+const { canonical, moneyLiterals } = require('../../src/modules/ai/service/claims/v3Evidence');
 
 function liveDates(today) {
   if (!/^20\d{2}-\d{2}-\d{2}$/.test(today) || new Date(`${today}T00:00:00Z`).toISOString().slice(0, 10) !== today)

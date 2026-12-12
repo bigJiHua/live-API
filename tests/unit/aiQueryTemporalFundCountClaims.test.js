@@ -1,4 +1,4 @@
-const {validCountClaims}=require('../../src/modules/ai/service/queryCountClaims');
+const {validCountClaims}=require('../../src/modules/ai/service/claims/queryCountClaims');
 function meta(id,start='2026-05-01',end='2026-06-30',count=2){return {queryId:id,effectiveScope:{startDate:start,endDate:end},filters:{direction:'both',text:''},sourceRecordCount:520,
   matchedRowCount:count,returnedRowCount:count,rowsComplete:true,summaryComplete:true};}
 const monthly=()=>({datasetId:'finance-monthly',domain:'finance',columns:[{key:'month',type:'date'},{key:'count',type:'number'}],

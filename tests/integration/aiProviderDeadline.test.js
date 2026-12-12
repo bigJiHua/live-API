@@ -1,5 +1,5 @@
 const http = require('node:http');
-const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/deepseek');
+const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/core/deepseek');
 
 let server, base, received;
 const packet = (content, finish = null) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: content == null ? {} : { role: 'assistant', content }, finish_reason: finish }] }) + '\n\n';

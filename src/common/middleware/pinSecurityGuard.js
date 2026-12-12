@@ -541,6 +541,14 @@ const pinSecurityGuard = async (req, res, next) => {
       // 携带了 PIN → 继续到下面的 PIN 验证流程，成功后 markSuccess 会自动清除软锁
     }
 
+    // AI 接口（/api/v1/ai/**）：锁态之外整域放行（2026-11-15 负责人定式：
+    // 「锁定系统是拦截的；大量请求不拦截而已」）——
+    // 上面两个锁分支（硬锁 pin_status=3 / 软锁 action_type='lock'）对 AI 照常拦截；
+    // 30 秒放行窗计数、全局频率、敏感方法、待验证（含频率超限写入的 pending 记录）
+    // 都不对 AI 生效，/ai 页一次并发十余请求不再被误伤成「触发安全验证」PIN 弹窗。
+    // 位置约束：必须在这两个锁分支之后、分支 2/3 之前——AI 请求不进待验证插库与风控计数。
+    if (url.includes("/ai/")) return next();
+
     // 携带路由验证 token → 系统锁已过 → 放行给 pinLockGuard 校验 token
     const routeToken = req.headers['x-route-verify-token'];
     if (routeToken) return next();

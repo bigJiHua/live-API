@@ -1,5 +1,5 @@
-const {assertResultClaims}=require('../../src/modules/ai/service/v3Claims');
-const {normalizeInstallmentSavedStateClaims:n}=require('../../src/modules/ai/service/queryInstallmentStateClaims');
+const {assertResultClaims}=require('../../src/modules/ai/service/claims/v3Claims');
+const {normalizeInstallmentSavedStateClaims:n}=require('../../src/modules/ai/service/claims/queryInstallmentStateClaims');
 const capture={
   "requestId": "a9394e67-5a22-4685-bcfd-0c1c10b448a6",
   "dataset": {

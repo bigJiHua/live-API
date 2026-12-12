@@ -161,6 +161,9 @@ class CardRepay {
     if (card.card_type !== 'credit') {
       throw new Error('该卡片不是信用卡，不能执行信用卡还款');
     }
+    if (card.status === '注销') {
+      throw new Error('该卡片已注销，不能进行还款');
+    }
     // P2-7 审计：移除"本卡还款"(repayMethod='card')——该方式不产生来源资金扣款、account_id 为 NULL，
     // 会凭空减免信用卡负债且与撤销路径冲突。还款必须从真实来源（余额/银行卡/现金）扣款。
     if (repayMethod === 'card') {
@@ -202,11 +205,14 @@ class CardRepay {
       }
       // 校验还款卡类型，禁止信用卡还信用卡（H6：限定 user_id）
       const [sourceCardRows] = await conn.execute(
-        'SELECT card_type FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0',
+        'SELECT card_type, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0',
         [repayMethodCardId, userId]
       );
       if (!sourceCardRows[0]) {
         throw new Error('还款银行卡不存在');
+      }
+      if (sourceCardRows[0].status === '注销') {
+        throw new Error('还款来源卡已注销，不能用于还款');
       }
       const sourceCardType = sourceCardRows[0].card_type;
       if (sourceCardType === 'credit') {
@@ -221,10 +227,13 @@ class CardRepay {
     let repayAccountId = null; // 保存还款流水ID，用于关联 card_repay
 
     // H9：锁信用卡行，串行化并发消费/还款（还款同样改变可用额度）
-    await conn.execute(
-      'SELECT id FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
+    const [lockedTarget] = await conn.execute(
+      'SELECT id, status FROM card_base WHERE id = ? AND user_id = ? AND is_deleted = 0 FOR UPDATE',
       [cardId, userId]
     );
+    if (lockedTarget[0]?.status === '注销') {
+      throw new Error('该卡片已注销，不能进行还款');
+    }
 
     // P0-2 审计：事务内锁来源卡行 + 用 conn 重查余额并校验。
     if (sourceCardId) {
@@ -344,10 +353,13 @@ class CardRepay {
 
     // 2. 池内全部信用卡
     const [cards] = await db.execute(
-      'SELECT id FROM card_base WHERE share_pool_id = ? AND user_id = ? AND is_deleted = 0',
+      'SELECT id, status FROM card_base WHERE share_pool_id = ? AND user_id = ? AND is_deleted = 0',
       [poolId, userId]
     );
     if (!cards.length) throw new Error('共享池内暂无信用卡');
+    if (cards.some((c) => c.status === '注销')) {
+      throw new Error('共享池内存在已注销卡片，无法合并还款');
+    }
 
     // 3. 汇总池内全部未结清账单（每卡可能多个账单月）
     const debts = []; // {cardId, billId, amount}

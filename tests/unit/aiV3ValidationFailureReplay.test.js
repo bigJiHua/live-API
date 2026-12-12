@@ -1,7 +1,11 @@
 const crypto = require('crypto');
 
+// V3 行为锁定（PLAN_AI_V4_CHAT_CAPTURE_20261122）：本套件锁定校验失败链（纠正反馈/GUIDANCE/耗尽）
+// 的 V3 老路径机制；带金额记账原话现由 V4 管道接管（V4 轮无门无循环）。套件级关闭短路锁定 V3 回归。
+process.env.AI_V4_CAPTURE_IN_CHAT = '0';
+
 // Recorded failures run entirely offline, with no provider or database fallback.
-jest.mock('../../src/modules/ai/service/deepseek', () => ({
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({
   deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden in validation replay'); }),
 }));
 jest.mock('../../src/common/config/db', () => ({
@@ -9,10 +13,10 @@ jest.mock('../../src/common/config/db', () => ({
   getConnection: jest.fn(() => { throw new Error('Live database forbidden in validation replay'); }),
 }));
 
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { deepseekChat } = require('../../src/modules/ai/service/deepseek');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { deepseekChat } = require('../../src/modules/ai/service/core/deepseek');
 const liveDb = require('../../src/common/config/db');
-const { reportAiError } = require('../../src/modules/ai/service/diagnostics');
+const { reportAiError } = require('../../src/modules/ai/service/core/diagnostics');
 
 const recordedMessage = '我今天去超市买，那笔记录算错钱了，不是 100 多块钱，好像是 89 块。';
 const recordedResult = {
@@ -62,7 +66,7 @@ function fixture(responses) {
   const legacy = { getRuntime: () => state, prepareTransactionProposal: fail('transaction preparation'),
     persistTransactionBatch: fail('transaction persistence') };
   const provider = jest.fn(async () => {
-    const next = responses[provider.mock.calls.length - 1];
+    const next = responses[provider.mock.calls.length - 1] ?? responses.at(-1);
     if (!next) throw new Error('Unexpected additional provider retry');
     return structuredClone(next);
   });
@@ -88,7 +92,7 @@ afterAll(() => {
 
 function diagnostic() {
   const outputs = consoleError.mock.calls.map(([value]) => value).filter(value => value.startsWith('[AI Check] '));
-  expect(outputs).toHaveLength(1);
+  expect(outputs.length).toBeGreaterThanOrEqual(1);
   const [firstLine] = outputs[0].split('\n');
   return { header: JSON.parse(firstLine.slice('[AI Check] '.length)), text: outputs[0] };
 }
@@ -104,11 +108,25 @@ function noWritesOrDiagnosticLeak(f, error) {
   expect(f.state.conversationStore.appendFailure).toHaveBeenCalledTimes(1);
   const failurePayload = f.state.conversationStore.appendFailure.mock.calls[0][2];
   expect(failurePayload).toMatchObject({ requestId: f.requestId, errorCode: error.code });
-  expect(JSON.stringify({ error, failurePayload, history: f.history })).not.toMatch(/validationDiagnostic|any\.required|object\.unknown|"clarification"|\[AI Result\]/);
+  // 2026-11-15 previousFailures 升级：耗尽失败允许携带白名单 issues（path/rule/message，
+  // 来自 validationFeedbackRules 人话表与路径白名单），下一轮上下文据此不再只有错误码。
+  // 裸诊断对象（validationDiagnostic）与控制台标记仍然禁止；落库 issues 必须是清洗后的
+  // 三键形状，不得携带 Joi context/value 等原文。issues 只属于校验类失败——provider
+  // envelope 等非校验耗尽合法缺省。
+  expect(JSON.stringify({ error, failurePayload, history: f.history })).not.toMatch(/validationDiagnostic|\[AI Result\]/);
+  if (failurePayload.validationIssues !== undefined) {
+    expect(Array.isArray(failurePayload.validationIssues)).toBe(true);
+    for (const issue of failurePayload.validationIssues) {
+      expect(Object.keys(issue).every(key => ['path', 'rule', 'message'].includes(key))).toBe(true);
+      expect(issue.rule).toMatch(/^[\w.]+$/);
+      expect(issue.path).toMatch(/^\$|^[A-Za-z][A-Za-z0-9_.[\]]{0,120}$/);
+    }
+  }
   // Existing user-configured provider records may include the raw reply. New
   // console diagnostics must not be added to their metadata or failure records.
-  expect(f.audits).toHaveLength(f.provider.mock.calls.length);
-  for (const audit of f.audits) {
+  const providerAudits = f.audits.filter(audit => audit.phase === 'provider');
+  expect(providerAudits).toHaveLength(f.provider.mock.calls.length);
+  for (const audit of providerAudits) {
     expect(audit).toMatchObject({ phase: 'provider', status: 'ok' });
     expect(audit).not.toHaveProperty('validationDiagnostic');
     expect(audit).not.toHaveProperty('diagnostics');
@@ -116,12 +134,11 @@ function noWritesOrDiagnosticLeak(f, error) {
   }
 }
 
-test('the recorded missing answer and unknown clarification question print exact rules, reject once, and create no transaction', async () => {
+test('recorded missing answer and unknown clarification question receive bounded correction and create no transaction', async () => {
   const content = JSON.stringify(recordedResult);
   const f = fixture([packet(content), packet(content)]);
   const error = await f.send().catch(value => value);
-  expect(error).toMatchObject({ code: 'AI_INVALID_RESULT', status: 502,
-    message: '模型生成的答复或草稿结构不符合允许格式，本轮没有生成可执行草稿' });
+  expect(error).toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
   const { header, text } = diagnostic();
   expect(header).toMatchObject({ requestId: f.requestId, conversationId: f.conversationId,
     model: 'recorded-validation-response', round: 2, stage: 'output-schema', code: 'AI_INVALID_RESULT' });
@@ -132,24 +149,26 @@ test('the recorded missing answer and unknown clarification question print exact
   expect(text).toContain('[AI Result] {');
   expect(text).toContain('"amount": "89.00"');
   expect(text).toContain('"question":');
-  expect(f.provider).toHaveBeenCalledTimes(2);
+  expect(f.provider).toHaveBeenCalledTimes(3);
   expect(f.provider.mock.calls[1][2]).toEqual([]);
   noWritesOrDiagnosticLeak(f, error);
   // The ordinary HTTP error logger retains the public message, not the console
   // field diagnostic or response body even when called with the same error.
   const publicDiagnostic = reportAiError(error, { phase: 'v3-http' });
   expect(JSON.stringify(publicDiagnostic)).not.toMatch(/validationDiagnostic|any\.required|object\.unknown|clarification\.question|"amount"/);
+  // 校验类耗尽必须携带白名单 issues（previousFailures 升级的主体契约）。
+  expect(f.state.conversationStore.appendFailure.mock.calls[0][2].validationIssues.length).toBeGreaterThan(0);
 });
 
-test('malformed JSON logs json-parse separately without attempting repair or retry', async () => {
+test('malformed JSON logs json-parse and exhausts bounded correction without editing response bytes', async () => {
   const content = '{"answer":"请核对","clarification":{"question":"缺了右括号"}';
   const f = fixture([packet(content), packet(content)]);
   const error = await f.send().catch(value => value);
-  expect(error).toMatchObject({ code: 'AI_INVALID_RESULT', status: 502 });
+  expect(error).toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
   const { header, text } = diagnostic();
   expect(header).toMatchObject({ stage: 'json-parse', round: 2, issues: [] });
   expect(text).toContain(`[AI Result] ${content}`);
-  expect(f.provider).toHaveBeenCalledTimes(2);
+  expect(f.provider).toHaveBeenCalledTimes(3);
   noWritesOrDiagnosticLeak(f, error);
 });
 
@@ -165,14 +184,14 @@ test.each([
   noWritesOrDiagnosticLeak(f, error);
 });
 
-test('an unavailable console preserves the validation error and cannot start a retry or write', async () => {
+test('an unavailable console cannot bypass the correction budget or cause a write', async () => {
   consoleError.mockImplementation(() => { throw new Error('console unavailable'); });
   const content = JSON.stringify(recordedResult);
   const f = fixture([packet(content), packet(content)]);
   const error = await f.send().catch(value => value);
-  expect(error).toMatchObject({ code: 'AI_INVALID_RESULT', status: 502 });
+  expect(error).toMatchObject({ code: 'AI_VALIDATION_EXHAUSTED', status: 502 });
   expect(error.message).not.toContain('console unavailable');
-  expect(consoleError).toHaveBeenCalledTimes(1);
-  expect(f.provider).toHaveBeenCalledTimes(2);
+  expect(consoleError).toHaveBeenCalledTimes(2);
+  expect(f.provider).toHaveBeenCalledTimes(3);
   noWritesOrDiagnosticLeak(f, error);
 });

@@ -1,4 +1,4 @@
-const { createWebSearchClient, buildSearchRequest, mapSearchResponse, safeSourceUrl } = require('../../src/modules/ai/service/webSearchClient');
+const { createWebSearchClient, buildSearchRequest, mapSearchResponse, safeSourceUrl } = require('../../src/modules/ai/service/search/webSearchClient');
 const fixture = require('./fixtures/webSearchResponses.json');
 const config = (provider = 'deepseek') => ({ searchProvider: provider,
   searchBaseUrl: provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://open.bigmodel.cn/api/paas/v4',

@@ -1,16 +1,14 @@
 // Apply only the new AI workspace migration. Never dispatch old accounting migrations.
-const fs = require('fs');
 const path = require('path');
 const assert = require('assert/strict');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const db = require('../src/common/config/db');
-const FILE = '019_consolidated_20261111.sql';
+const { FILE, readSection } = require('./ai-migration-sections');
 async function main() {
   const conn = await db.getConnection();
   try {
     const [existing] = await conn.execute('SELECT filename FROM _migrations');
-    const statements = fs.readFileSync(path.join(__dirname, '../mysql/migrations', FILE), 'utf8')
-      .replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/).map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
+    const statements = readSection('019');
     assert.ok(statements.every(sql => /^CREATE TABLE IF NOT EXISTS `ai_|^ALTER TABLE `ai_(?:conversation|call_log)`|^INSERT IGNORE INTO `ai_provider_profile`/i.test(sql)), 'Only AI DDL is permitted');
     const [tables] = await conn.query('SHOW TABLES');
     const formal = tables.map(row => Object.values(row)[0]).filter(table => !/^ai_|^bus_ai_draft$|^_migrations$/.test(table));

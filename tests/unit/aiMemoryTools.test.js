@@ -1,10 +1,10 @@
-const { memoryDefinitions, validateMemoryTool, isMemoryTool } = require('../../src/modules/ai/service/memoryTools');
+const { memoryDefinitions, validateMemoryTool, isMemoryTool } = require('../../src/modules/ai/service/memory/memoryTools');
 const write = overrides => ({ path: 'preferences.md', operation: 'create', title: '答复偏好', type: 'preference',
   content: '答复简洁，使用中文。', expectedRevision: null, evidence: { sourceTurn: 15, quote: '以后中文简洁回答' },
   reason: '用户明确说明长期答复偏好', ...overrides });
 
 test.each(['memory_read', 'memory_write'])('%s model path contract prevents directory guessing while retaining Chinese and English names', name => {
-  const { validateMemoryPath } = require('../../src/modules/ai/service/memoryStore');
+  const { validateMemoryPath } = require('../../src/modules/ai/service/memory/memoryStore');
   const field = memoryDefinitions.find(tool => tool.function.name === name).function.parameters.properties.path;
   expect(typeof field.pattern).toBe('string');
   const accepts = new RegExp(field.pattern);

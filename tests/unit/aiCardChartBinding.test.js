@@ -1,4 +1,4 @@
-const { validateChart } = require('../../src/modules/ai/service/v3Service');
+const { validateChart } = require('../../src/modules/ai/service/orchestration/v3Service');
 const scope = { startDate: '2026-09-01', endDate: '2026-11-09' };
 const dataset = {
   datasetId: 'card-monthlyConsumption', title: '按卡消费月度统计（人民币）',

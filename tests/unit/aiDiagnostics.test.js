@@ -1,9 +1,9 @@
 const { PassThrough } = require('stream');
 jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 const axios = require('axios');
-const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/deepseek');
-const { redactSecretText, sanitizeDiagnosticValue, withAiDiagnosticContext, reportAiError, logProviderReasoning, logModelValidationFailure, logToolValidationFailure } = require('../../src/modules/ai/service/diagnostics');
-const { createCallLogStore } = require('../../src/modules/ai/service/callLog');
+const { deepseekChat, deepseekChatStream } = require('../../src/modules/ai/service/core/deepseek');
+const { redactSecretText, sanitizeDiagnosticValue, withAiDiagnosticContext, reportAiError, logProviderReasoning, logModelValidationFailure, logToolValidationFailure } = require('../../src/modules/ai/service/core/diagnostics');
+const { createCallLogStore } = require('../../src/modules/ai/service/core/callLog');
 const config = { baseUrl: 'https://provider.invalid/v1', apiKey: 'private-fixture-key', model: 'fixture-model', providerTimeoutMs: 60000 };
 
 describe('AI provider diagnostics', () => {
@@ -31,7 +31,7 @@ describe('AI provider diagnostics', () => {
   });
 
   test('rejected model JSON prints field rules and readable Chinese while keeping diagnostics out of the public error', () => {
-    const { validateOutput } = require('../../src/modules/ai/service/v3Schema');
+    const { validateOutput } = require('../../src/modules/ai/service/orchestration/v3Schema');
     const payload = { clarification: { items: [{ kind: 'transaction.create', fields: { amount: '89.00' } }],
       question: '要重新记录这笔金额吗？' } };
     let failure;
@@ -74,7 +74,7 @@ describe('AI provider diagnostics', () => {
   });
 
   test('invalid tool arguments show the exact tool, field and normalized scope while credentials stay hidden', () => {
-    const { validateTool } = require('../../src/modules/ai/service/v3Tools');
+    const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
     const args = { datasetId: 'card-monthlyConsumption', direction: 'income' };
     let failure;
     try { validateTool('query_data', args, '2026-11-08'); } catch (caught) { failure = caught; }

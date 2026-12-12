@@ -1,4 +1,4 @@
-const { dailyConditionIssues: issues, normalizeDailyConditionClaims: normalize, stripProvenDailyConditionCountTokens: strip } = require('../../src/modules/ai/service/queryDailyConditionClaims');
+const { dailyConditionIssues: issues, normalizeDailyConditionClaims: normalize, stripProvenDailyConditionCountTokens: strip } = require('../../src/modules/ai/service/claims/queryDailyConditionClaims');
 const capture = require('../fixtures/aiDailyConditionFixture.json');
 const source = () => structuredClone(capture.dataset);
 const pass = (text, data = [source()]) => expect(issues(text,data)).toEqual([]);
@@ -7,7 +7,7 @@ const positive = () => source().rows.filter(row => !row.net.startsWith('-') && N
 const dates = rows => rows.map(row => row.date + '（' + row.net + '）').join('、');
 test('actual paid false four-day net-positive claim is detected independently of the shared number pool', () => {
   const line = capture.actualAnswer.split('\n').find(line => line.includes('仅有4天净收支为正'));
-  expect(require('../../src/modules/ai/service/queryCountClaims').validCountClaims(line,[source()])).toBe(true);
+  expect(require('../../src/modules/ai/service/claims/queryCountClaims').validCountClaims(line,[source()])).toBe(true);
   fail(line); expect(normalize(capture.actualAnswer,[source()])).not.toContain('仅有4天净收支为正');
   expect(normalize(capture.actualAnswer,[source()])).toContain('为全月最大单日净流出');
 });

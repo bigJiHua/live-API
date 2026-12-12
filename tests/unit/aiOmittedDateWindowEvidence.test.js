@@ -1,8 +1,9 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Public DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Public DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {fixture}=require('../fixtures/aiV3MemoryFixture');
-const {validWindowClaims}=require('../../src/modules/ai/service/queryWindowClaims');
-const {buildQueryAnswer}=require('../../src/modules/ai/service/v3Service'),capture=require('../fixtures/aiOmittedDateWindowCaptured.json'),clone=x=>structuredClone(x),outcomes=[];
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {fixture: baseFixture} = require('../fixtures/aiV3MemoryFixture');
+const fixture = (responses, options = {}) => baseFixture(responses, { ...options, correctModelClaims: true });
+const {validWindowClaims}=require('../../src/modules/ai/service/claims/queryWindowClaims');
+const {buildQueryAnswer}=require('../../src/modules/ai/service/orchestration/v3Service'),capture=require('../fixtures/aiOmittedDateWindowCaptured.json'),clone=x=>structuredClone(x),outcomes=[];
 const dataset=()=>clone(capture.current.result.datasets[0]);
 let log,error;beforeEach(()=>{log=jest.spyOn(console,'log').mockImplementation(()=>{});error=jest.spyOn(console,'error').mockImplementation(()=>{});});afterEach(()=>{log.mockRestore();error.mockRestore();});
 test('original C10 capture and independent full source are diagnostic evidence, not approved omitted-date proof',()=>{
@@ -114,7 +115,7 @@ test('actual createV3Service preserves the four original provider rounds, range 
   const result=await f.send(capture.current.message),messages=f.provider.mock.calls.map(call=>clone(call[1]));
   outcomes.push({mode:process.env.AI_C10_MODE||'candidate',sourceKind:'original-paid-response/scripted-provider/current-actual-service',originalRequestId:capture.current.requestId,
     originalAnswer:capture.current.result.answer,result,regeneratedProviderMessages:messages,repositoryCalls:f.repository.query.mock.calls,replayAudits:f.audits});
-  expect(f.provider).toHaveBeenCalledTimes(4);expect(f.repository.query).toHaveBeenCalledTimes(1);
+  expect(f.provider).toHaveBeenCalledTimes(4 + f.audits.filter(entry => entry.phase === "output-recovery").length);expect(f.repository.query).toHaveBeenCalledTimes(1);
   expect(result.answer).not.toContain('2026-05-15 之前');expect(result.answer).toContain('2026-05-15 至 2026-08-13');
   expect(result.answer).toContain('匹配 53 行，本次展示 50 行');expect(result.chart).toMatchObject({queryId,type:'line',xKey:'date',yKeys:['amount']});
   expect(result.datasets[0].queryMeta).toEqual({...dataset().queryMeta,queryId});
@@ -126,4 +127,4 @@ test('actual createV3Service preserves the four original provider rounds, range 
   expect(f.legacy.prepareTransactionProposal).not.toHaveBeenCalled();expect(f.legacy.persistTransactionBatch).not.toHaveBeenCalled();
 });
 afterAll(()=>{
-  expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+  expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});

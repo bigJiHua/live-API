@@ -1,18 +1,21 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live database forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Paid provider forbidden'); }) }));
 const fs = require('node:fs/promises');
-const os = require('node:os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('node:path');
-const { createMemoryStore } = require('../../src/modules/ai/service/memoryStore');
-const { createPersonalizationStore } = require('../../src/modules/ai/service/personalizationStore');
-const { createMemoryManagementService } = require('../../src/modules/ai/service/memoryManagement');
-const { createContextMemoryStore } = require('../../src/modules/ai/service/personalizationContext');
+const { createMemoryStore } = require('../../src/modules/ai/service/memory/memoryStore');
+const { createPersonalizationStore } = require('../../src/modules/ai/service/memory/personalizationStore');
+const { createMemoryManagementService } = require('../../src/modules/ai/service/memory/memoryManagement');
+const { createContextMemoryStore } = require('../../src/modules/ai/service/memory/personalizationContext');
 const { fixture, final, calls, now } = require('../fixtures/aiV3MemoryFixture');
 const owner = 'offline-memory-owner';
 let root;
-beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'v3-personalization-replay-')); });
-afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
+beforeEach(async () => { root = await fs.mkdtemp(path.join(tempRoot, 'v3-personalization-replay-')); });
+afterEach(async () => {
+  if (path.dirname(path.resolve(root)) !== path.resolve(tempRoot) || !path.basename(root).startsWith('v3-personalization-replay-')) throw new Error('Unsafe cleanup');
+  await fs.rm(root, { recursive: true, force: true });
+});
 const taskInput = (f, round = 0) => JSON.parse(f.provider.mock.calls[round][1].find(message => message.role === 'user').content.replace(/^TASK_INPUT:\n/, ''));
 const plain = content => ({ role: 'assistant', content });
 async function setup() {
@@ -102,7 +105,7 @@ test('tool-driven finalization does not reintroduce a detected Chinese instructi
   const s = await setup();
   await update(s.personalizationStore, { rules: [{ id: 'code_english', text: '解释代码时用英文回答，财务问题用中文回答。', enabled: true }] });
   await s.memories.create(owner, { title: '代码说明偏好', type: 'preference', content: '解释代码时请说明它如何保存数据。' });
-  const answer = 'The saved preference asks for an explanation of how the code stores data and keeps values available for later use.';
+  const answer = 'The memory index contains a code explanation preference. Its content has not been read yet.';
   const f = fixture([calls('memory_list', {}), plain(answer)], {
     memoryStore: s.contextMemory, personalizationStore: s.personalizationStore,
     grants: { get: jest.fn(async () => ({ granted: true, providerHost: 'fixture.invalid', access: 'read' })), requireCoverage: jest.fn(async () => {}) } });

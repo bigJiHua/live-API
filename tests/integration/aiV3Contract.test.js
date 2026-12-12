@@ -3,8 +3,8 @@ jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error
 const express = require('express');
 const { randomUUID } = require('crypto');
 const { createAiRouter } = require('../../src/modules/ai/api');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 let server, base;
 const conversationId = randomUUID();
 const agent = { chat: jest.fn(), session: jest.fn(), getProposal: jest.fn(), editProposal: jest.fn(), actOnProposal: jest.fn(), executeProposal: jest.fn() };
@@ -155,4 +155,80 @@ test('read-only receipt retrieval keeps the owner and never dispatches a new cha
   expect(service.getRequestReceipt).toHaveBeenCalledWith('synthetic-owner', id);
   expect((await call('/v3/requests/' + id, 'POST', {})).status).toBe(404);
   expect(agent.chat).not.toHaveBeenCalled();
+});
+
+const sseEvents = text => text.split('\n\n').filter(frame => frame.startsWith('event: ')).map(frame => ({
+  event: frame.slice(7, frame.indexOf('\n')), data: JSON.parse(frame.slice(frame.indexOf('data: ') + 6)),
+}));
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+async function untilEvent(reader, event) {
+  let text = '';
+  while (!sseEvents(text).some(frame => frame.event === event)) {
+    const next = await reader.read();
+    if (next.done) throw Error('SSE ended before ' + event);
+    text += new TextDecoder().decode(next.value);
+  }
+  return sseEvents(text);
+}
+
+test('real router supports two read-only live subscribers and since with unavailable warmup; disconnect never reruns generation', async () => {
+  const gate = deferred(), input = { requestId: randomUUID(), message: '同看合成原话' }; let emit, signal;
+  agent.chat.mockImplementation(async (_user, _input, send, options) => {
+    emit = send; signal = options.signal; emit('status', { stage: 'queued' });
+    emit('turn', { contractVersion: 1, requestId: input.requestId, conversationId }); return gate.promise;
+  });
+  const post = await call('/v3/chat/stream', 'POST', input), initialReader = post.body.getReader();
+  const first = await untilEvent(initialReader, 'turn'), cursor = first.find(frame => frame.event === 'status').data.streamSequence;
+  service.warmupSettings = jest.fn(async () => { throw Error('warming up'); });
+  let readerA, readerB;
+  try {
+    const a = await call('/v3/turns/' + input.requestId + '/stream?since=' + cursor);
+    const b = await call('/v3/turns/' + input.requestId + '/stream');
+    expect(a.status).toBe(200); expect(b.status).toBe(200); expect(service.warmupSettings).not.toHaveBeenCalled();
+    readerA = a.body.getReader(); readerB = b.body.getReader();
+    const turnA = await untilEvent(readerA, 'turn'), turnB = await untilEvent(readerB, 'turn');
+    expect(turnA[0].data).toMatchObject({ contractVersion: 1, requestId: input.requestId, conversationId, message: input.message, finished: false });
+    expect(turnA.some(frame => frame.event === 'status')).toBe(false);
+    expect(turnB.find(frame => frame.event === 'status').data).toMatchObject({ replay: true, streamSequence: cursor });
+    await initialReader.cancel(); expect(signal.aborted).toBe(false);
+    emit('reasoning_status', { requestId: input.requestId, round: 1, state: 'working', elapsedMs: 150, observed: true });
+    emit('reasoning_delta', { requestId: input.requestId, round: 1, sequence: 1, mode: 'snapshot', text: '仍在思考。', provisional: true });
+    const liveA = await untilEvent(readerA, 'reasoning_delta'), liveB = await untilEvent(readerB, 'reasoning_delta');
+    const thought = liveA.find(frame => frame.event === 'reasoning_delta').data;
+    expect(thought).toEqual(liveB.find(frame => frame.event === 'reasoning_delta').data);
+    expect(thought).toMatchObject({ sequence: 1, streamSequence: 3, streamAt: expect.any(Number), text: '仍在思考。' });
+    expect(thought.replay).toBeUndefined(); expect(agent.chat).toHaveBeenCalledTimes(1);
+    gate.resolve({ contractVersion: 3, answer: '已完成合成回答', conversationId });
+    const endA = await untilEvent(readerA, 'done'), endB = await untilEvent(readerB, 'done'), done = endA.find(frame => frame.event === 'done');
+    expect(done).toEqual(endB.find(frame => frame.event === 'done'));
+    expect(done.data).toMatchObject({ status: 200, data: { answer: '已完成合成回答' }, streamSequence: 4 });
+    const completed = await call('/v3/turns/' + input.requestId + '/stream?since=3'), replay = sseEvents(await completed.text());
+    expect(replay.map(frame => frame.event)).toEqual(['turn', 'done']); expect(replay[1].data).toEqual({ ...done.data, replay: true }); expect(replay[0].data.finished).toBe(true);
+    const foreign = await call('/v3/turns/' + input.requestId + '/stream', 'GET', undefined, 'different-owner');
+    expect(foreign.status).toBe(404); expect(await foreign.text()).not.toContain(input.message);
+    expect((await call('/v3/turns/' + input.requestId + '/stream', 'GET', undefined, null)).status).toBe(401);
+    expect(agent.chat).toHaveBeenCalledTimes(1); expect(service.warmupSettings).not.toHaveBeenCalled();
+  } finally {
+    gate.resolve({ contractVersion: 3, answer: '清理', conversationId });
+    await Promise.all([readerA?.cancel(), readerB?.cancel()]); delete service.warmupSettings;
+  }
+});
+
+test('real router denies preparing duplicate POST and invalid cursors without changing retained live content', async () => {
+  const gate = deferred(), input = { requestId: randomUUID(), conversationId, message: '原执行内容' };
+  agent.chat.mockImplementation(async (_user, _input, emit) => { emit('status', { stage: 'queued' }); return gate.promise; });
+  const post = await call('/v3/chat/stream', 'POST', input);
+  try {
+    const duplicate = await call('/v3/chat/stream', 'POST', { ...input, message: '替换尝试' });
+    expect(duplicate.status).toBe(409); expect(await duplicate.json()).toMatchObject({ code: 'AI_REQUEST_BUSY', requestId: input.requestId });
+    for (const since of ['-1', '1.5', '1e4', '9007199254740992']) {
+      const response = await call('/v3/turns/' + input.requestId + '/stream?since=' + since);
+      expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ error: { code: 'AI_TURN_CURSOR_INVALID' } });
+    }
+    expect(agent.chat).toHaveBeenCalledTimes(1); gate.resolve({ answer: '原结果', conversationId });
+    const events = sseEvents(await post.text()); expect(events.at(-1)).toMatchObject({ event: 'done', data: { data: { answer: '原结果' } } });
+    const replay = await call('/v3/turns/' + input.requestId + '/stream'), replayed = sseEvents(await replay.text());
+    expect(replayed[0].data.message).toBe(input.message); expect(replayed[0].data.conversationId).toBeNull(); // 不信任 caller conversationId
+    expect(replayed.at(-1).data).toMatchObject({ replay: true, streamSequence: events.at(-1).data.streamSequence });
+  } finally { gate.resolve({ answer: '清理' }); await post.body?.cancel().catch(() => {}); }
 });

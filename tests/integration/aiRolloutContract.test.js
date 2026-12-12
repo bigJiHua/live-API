@@ -2,7 +2,7 @@ jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw 
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Public read pool forbidden'); }) }));
 const express = require('express');
 const { createAiRouter } = require('../../src/modules/ai/api');
-const { createRolloutPolicy } = require('../../src/modules/ai/service/rolloutPolicy');
+const { createRolloutPolicy } = require('../../src/modules/ai/service/core/rolloutPolicy');
 let server, base;
 const agent = { chat: jest.fn(async () => ({ contractVersion: 3, answer: '合成答复' })) };
 const service = { warmupSettings: jest.fn(), getRequestReceipt: jest.fn(async () => ({ status: 'completed' })) };

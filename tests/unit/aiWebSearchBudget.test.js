@@ -1,5 +1,5 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Real DB forbidden'); }) }));
-const { createWebSearchBudget } = require('../../src/modules/ai/service/webSearchBudget');
+const { createWebSearchBudget } = require('../../src/modules/ai/service/search/webSearchBudget');
 const { applySearchMigration, COLUMNS } = require('../../tools/ai-search-migrate');
 
 test('without an injected executor search budget fails closed', async () => {

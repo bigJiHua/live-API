@@ -1,5 +1,5 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
 const now = () => new Date('2026-11-09T04:00:00Z');
 function executor(handler) {
   return { query: jest.fn().mockResolvedValue(), beginTransaction: jest.fn().mockResolvedValue(),
@@ -75,8 +75,12 @@ test('query-only card counts and balances are not blocked by more than 100 unrel
   expect(balances.datasets[0].fullRangeQuery.matchedRowCount).toBe(150);
   expect(balances.choices.cards).toEqual([]);
   expect(db.execute.mock.calls.some(([{ sql }]) => sql.includes("status = '正常'"))).toBe(false);
-  // A candidate selection still retains its explicit safety limit.
-  await expect(repo.query('owner', { domains: ['card'] })).rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
+  // A candidate selection still retains its explicit safety limit
+  // （2026-11-22 负责人指示"开放全量"后窗口抬到 1000 张：101 张不再拦，超过 1000 才拦）。
+  await expect(repo.query('owner', { domains: ['card'] })).resolves.toBeTruthy();
+  const tooMany = executor(sql => sql.includes('FROM card_base') ? Array.from({ length: 1001 }, (_, i) => ({ id: `c${i}` })) : []);
+  await expect(createBusinessReadRepository({ executor: tooMany, now }).query('owner', { domains: ['card'] }))
+    .rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
 });
 test('SQL filtering of saved times uses normalized UTC text and never untrusted expressions', async () => {
   const db = executor(sql => sql.includes('COUNT(*) AS matchedRowCount') ? [{ matchedRowCount: 0 }] : []);

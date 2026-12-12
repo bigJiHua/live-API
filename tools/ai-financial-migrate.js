@@ -1,16 +1,13 @@
 // Explicitly apply the consolidated AI migration. No app startup, old migrations, financial repairs, or fixtures.
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert/strict');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const db = require('../src/common/config/db');
-const FILE = '019_consolidated_20261111.sql';
+const { FILE, readSection } = require('./ai-migration-sections');
 
 async function applyCandidateMigration(conn) {
-  const statements = fs.readFileSync(path.join(__dirname, '../mysql/migrations', FILE), 'utf8')
-    .replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/)
-    .map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
+  const statements = readSection('019');
   assert.ok(statements.every(sql => /^CREATE TABLE IF NOT EXISTS `ai_|^ALTER TABLE `ai_(?:conversation|call_log)`|^INSERT IGNORE INTO `ai_provider_profile`/i.test(sql)), 'Only AI schema DDL is permitted');
   assert.ok(statements.every(sql => !/^(?:DROP|UPDATE|DELETE|REPLACE|TRUNCATE|CALL|GRANT)\b/i.test(sql)), 'Financial or unrelated mutations are forbidden');
   const [existing] = await conn.execute('SELECT filename FROM _migrations');

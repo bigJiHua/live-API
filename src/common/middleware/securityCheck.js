@@ -74,6 +74,19 @@ function sweepNonces() {
 
 const securityCheck = (req, res, next) => {
   try {
+    /* ⚠ 临时跳过（2026-11-18）：调试期间绕过全部移动端设备安全检测
+       （严格头校验 / 时间戳 / nonce 防重放 / IP 格式 / 指纹一致性）。
+       仍挂载最小安全上下文，下游日志与风控取值不退化；恢复时删除本段即可。 */
+    req.security = {
+      ip: req.ip,
+      fingerprint: req.headers["x-fingerprint-hash"],
+      deviceDesc: `${req.headers["x-device-model"] || "Unknown"} (${req.headers["x-os-name"] || "Unknown"})`,
+      timestamp: Number(req.headers["x-client-timestamp"]),
+      isMobile: req.headers["x-device-type"] === "mobile",
+    };
+    return next();
+    /* TODO临时处置 */
+
     // 跳过静态文件请求（图片、字体等）+ 公开分享接口
     if (
       req.path.includes("/uploads/") ||

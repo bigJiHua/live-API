@@ -1,11 +1,11 @@
 const fs = require('fs');
-const os = require('os');
+const { tempRoot } = require('../helpers/testPaths');
 const path = require('path');
 const { backup, restore, readArchive } = require('../../tools/ai-memory-backup');
 const secret = 'isolated-memory-archive-key-0123456789';
 let root, memory, archive;
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-memory-archive-'));
+  root = fs.mkdtempSync(path.join(tempRoot, 'ai-memory-archive-'));
   memory = path.join(root, 'memory'); archive = path.join(root, 'memory.aibak');
   fs.mkdirSync(path.join(memory, 'user'), { recursive: true });
   fs.writeFileSync(path.join(memory, 'user', 'preferences.md'), '# 合成记忆\n喜欢安静\n');
@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   const absolute = path.resolve(root);
-  if (path.dirname(absolute) !== path.resolve(os.tmpdir()) || !path.basename(absolute).startsWith('ai-memory-archive-')) throw new Error('Unsafe cleanup');
+  if (path.dirname(absolute) !== path.resolve(tempRoot) || !path.basename(absolute).startsWith('ai-memory-archive-')) throw new Error('Unsafe cleanup');
   fs.rmSync(absolute, { recursive: true, force: true });
 });
 test('encrypted archive restores exact memory bytes and personalization state; original is unchanged', () => {

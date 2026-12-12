@@ -1,10 +1,10 @@
 jest.mock('../../src/common/config/db',()=>({execute:jest.fn(()=>{throw Error('Public DB forbidden');}),getConnection:jest.fn(()=>{throw Error('Public DB forbidden');})}));
-jest.mock('../../src/modules/ai/service/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
-const {validWindowClaims}=require('../../src/modules/ai/service/queryWindowClaims');
-const {clearEmptyQueryTables}=require('../../src/modules/ai/service/queryEmptyTableProse');
-const {buildQueryAnswer}=require('../../src/modules/ai/service/v3Service');
+jest.mock('../../src/modules/ai/service/core/deepseek',()=>({deepseekChat:jest.fn(()=>{throw Error('Paid provider forbidden');})}));
+const {validWindowClaims}=require('../../src/modules/ai/service/claims/queryWindowClaims');
+const {clearEmptyQueryTables}=require('../../src/modules/ai/service/prose/queryEmptyTableProse');
+const {buildQueryAnswer}=require('../../src/modules/ai/service/orchestration/v3Service');
 const captured=require('../fixtures/aiCardCountRankCaptured.json'),clone=x=>structuredClone(x),partial=()=>clone(captured.current.result.datasets[0]),complete=()=>clone(captured.history.result.datasets[0]);
-const {cardCountsPartialRowsTable}=require('../../src/modules/ai/service/queryCountRankClaims');
+const {cardCountsPartialRowsTable}=require('../../src/modules/ai/service/claims/queryCountRankClaims');
 test.each([
  ['展示的这一条（按类型数量降序首位）：',false],['当前展示的这一条是按类型数量降序首位。',false],
  ['类型按数量降序排列。',false],['数量排名第一类如下：',false],['首位类型是信用卡。',false],
@@ -80,7 +80,7 @@ test('server partial table emits only one current row, no hidden type or full to
  const d=partial(),before=JSON.stringify(d),table=cardCountsPartialRowsTable(d);expect(table).toContain('| 信用卡 | 20 | 24.7 |');
  expect(table).not.toMatch(/借记卡|59|72\.8|总计|81/);expect(JSON.stringify(d)).toBe(before);
 });
-afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();});
+afterAll(()=>{expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();});
 
 test.each([
  ['支付宝数量最多。',false],['首位类型是支付宝。',false],['未登记类型数量最多。',false],

@@ -1,7 +1,7 @@
 // Archived V2 natural-language preview scope; test-only.
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { todayShanghai } = require('../../src/modules/ai/service/validation');
-const { validateScope } = require('../../src/modules/ai/service/businessRead');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { todayShanghai } = require('../../src/modules/ai/service/business/validation');
+const { validateScope } = require('../../src/modules/ai/service/business/businessRead');
 const addDays = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
 const monthStart = (date, offset = 0) => {
   const value = new Date(date + 'T00:00:00Z'); value.setUTCDate(1); value.setUTCMonth(value.getUTCMonth() + offset); return value.toISOString().slice(0, 10);

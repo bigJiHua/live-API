@@ -1,6 +1,6 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
 const mysql = require('mysql2/promise');
-const { createReadRepository } = require('../../src/modules/ai/service/readRepository');
+const { createReadRepository } = require('../../src/modules/ai/service/query/readRepository');
 
 describe('AI repository: SQL is fixed, scoped and read-only', () => {
   let connection, pool;
@@ -59,6 +59,39 @@ describe('AI repository: SQL is fixed, scoped and read-only', () => {
     const [statement, params] = connection.execute.mock.calls.find(([statement]) => statement.sql.includes('FROM card_base'));
     expect(statement.sql).toContain('user_id = ?');
     expect(params).toEqual(['owner']);
+  });
+  // 2026-11-25 复查 N2 + 第三轮审计 P2：超限判定统一按**原始行数**（两侧一致），
+  // 避免「过滤后不超 → 静默截断」与「一侧过滤前、一侧过滤后 → 选得到却 409」。
+  test('choices: 502 raw categories (incl. special ones) → AI_SCOPE_TOO_LARGE（不静默截断）', async () => {
+    const rows = Array.from({ length: 501 }, (_, index) => ({ id: `c${index}`, name: `分类${index}`, type: 'expense' }));
+    rows.push({ id: 'move', name: '转账', type: 'expense' });
+    connection.execute.mockImplementation(async statement =>
+      [statement.sql.includes('FROM bus_category') ? rows : []]);
+    const repo = createReadRepository({ user: 'readonly' });
+    await expect(repo.choices('owner')).rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
+  });
+  test('choices: 501 raw categories → 正常返回（窗口内）', async () => {
+    const rows = Array.from({ length: 501 }, (_, index) => ({ id: `c${index}`, name: `分类${index}`, type: 'expense' }));
+    connection.execute.mockImplementation(async statement =>
+      [statement.sql.includes('FROM bus_category') ? rows : []]);
+    const repo = createReadRepository({ user: 'readonly' });
+    const result = await repo.choices('owner');
+    expect(result.categories).toHaveLength(501);
+  });
+  test('choices: 502 ordinary categories exceed the dictionary limit -> AI_SCOPE_TOO_LARGE', async () => {
+    const rows = Array.from({ length: 502 }, (_, index) => ({ id: `c${index}`, name: `分类${index}`, type: 'expense' }));
+    connection.execute.mockImplementation(async statement =>
+      [statement.sql.includes('FROM bus_category') ? rows : []]);
+    const repo = createReadRepository({ user: 'readonly' });
+    await expect(repo.choices('owner')).rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
+  });
+  test('choices: 101 deduped accounts exceed the account window -> AI_SCOPE_TOO_LARGE', async () => {
+    const accounts = Array.from({ length: 101 }, (_, index) =>
+      ({ id: `a${index}`, name: `日常账户${index}`, type: 'debit' }));
+    connection.execute.mockImplementation(async statement =>
+      [statement.sql.includes('FROM card_base') ? accounts : []]);
+    const repo = createReadRepository({ user: 'readonly' });
+    await expect(repo.choices('owner')).rejects.toMatchObject({ code: 'AI_SCOPE_TOO_LARGE' });
   });
   test('database failure rolls back and releases, suppresses internal error details', async () => {
     connection.execute.mockRejectedValue(new Error('password=private; SQL internal detail'));

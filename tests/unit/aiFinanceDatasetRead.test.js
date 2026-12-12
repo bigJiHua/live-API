@@ -1,6 +1,6 @@
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn() }));
-const { createBusinessReadRepository } = require('../../src/modules/ai/service/businessRead');
-const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/financeDatasetRead');
+const { createBusinessReadRepository } = require('../../src/modules/ai/service/business/businessRead');
+const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/query/financeDatasetRead');
 
 const now = () => new Date('2026-11-08T04:00:00Z');
 const scope = { domains: ['finance'], startDate: '2026-06-01', endDate: '2026-06-30' };
@@ -174,6 +174,19 @@ test('monthly metadata describes its actual ascending month order and keeps the 
   expect(conn.execute.mock.calls.at(-1)[0].sql).toContain('ORDER BY month ASC LIMIT ?');
 });
 
+test('monthly category filter is applied to SQL totals, group counts and rows', async () => {
+  respond({ groups: 1, rows: [{ month: '2026-06', income: '0', expense: '10', count: 1, unpricedCount: 0 }],
+    total: totals({ income: '0', expense: '10', count: 1, incomeCount: 0, expenseCount: 1 }) });
+  const { datasets: [dataset] } = await repo.queryDataset('owner', { datasetId: 'finance-monthly', scope, filter: '餐饮', queryId });
+  expect(dataset.queryMeta.filters.text).toBe('餐饮');
+  expect(dataset.summary).toMatchObject({ expense: '10.00', count: 1 });
+  expect(conn.execute).toHaveBeenCalledTimes(3);
+  for (const [{ sql }, params] of conn.execute.mock.calls) {
+    expect(sql).toContain("INSTR(LOWER(COALESCE(c.name, '未分类')), LOWER(?)) > 0");
+    expect(params[3]).toBe('餐饮');
+  }
+});
+
 test('unpriced amounts remain null and invalidate whole-range monetary ranking even when every row is returned', async () => {
   respond({ total: totals({ income: '0', expense: null, count: 1, incomeCount: 0, expenseCount: 1, unpricedCount: 1 }),
     rows: [transaction('2026-06-01', null, { amount: '123.4567', currency: null })] });
@@ -198,7 +211,6 @@ test('a verified empty set reports zero, while missing counts remain unknown and
 
 test.each([
   { datasetId: 'account-balances' },
-  { datasetId: 'finance-monthly', filter: '购汇' },
   { datasetId: 'finance-transactions', sort: 'expenseDesc' },
   { datasetId: 'finance-transactions', sort: 'monthAsc' },
   { datasetId: 'finance-transactions', direction: '0' },

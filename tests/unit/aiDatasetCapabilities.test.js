@@ -2,16 +2,19 @@
 // captured before the refactor, never derived from datasetCapabilities.
 const fs = require('fs');
 const path = require('path');
-const { definitions, DATASETS, validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/financeDatasetRead');
-const { validateQueryMeta } = require('../../src/modules/ai/service/queryMetadata');
-const { sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/queryContext');
-const { DATASET_CAPABILITIES, assertDatasetCapabilities } = require('../../src/modules/ai/service/datasetCapabilities');
+const { definitions, DATASETS, validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { prepareFinanceDatasetQuery } = require('../../src/modules/ai/service/query/financeDatasetRead');
+const { validateQueryMeta } = require('../../src/modules/ai/service/query/queryMetadata');
+const { sanitizeQueryCoverageResult } = require('../../src/modules/ai/service/query/queryContext');
+const { DATASET_CAPABILITIES, assertDatasetCapabilities } = require('../../src/modules/ai/service/query/datasetCapabilities');
 const before = require('../fixtures/aiDatasetBehaviorBefore.json');
 
 const fixedDatasets = {
   'finance-monthly': 'finance', 'finance-categories': 'finance', 'finance-transactions': 'finance', 'finance-daily': 'finance',
   'account-balances': 'account', 'card-cards': 'card', 'card-counts': 'card', 'card-monthlyConsumption': 'card',
+  // 2026-11-16（能力开放）：新增按卡逐笔流水明细。底层 account.card_id 一直存在，读侧此前只有
+  // 按卡聚合与不带卡的全账本明细，于是「这张卡这个月每一笔」永远取不到。
+  'card-transactions': 'card',
   'card-bills': 'card', 'card-repayments': 'card', 'card-pools': 'card', 'budget-plans': 'budget',
   'todo-events': 'todo', 'work-salary': 'work', 'work-rules': 'work', 'asset-snapshots': 'asset',
   'asset-registers': 'asset', 'asset-composition': 'asset', 'asset-comparison': 'asset',
@@ -28,6 +31,13 @@ function resultOf(run) {
 test('legacy definitions preserve structure except incomeDesc and the explicit scope guidance', () => {
   const baseline = fs.readFileSync(path.join(__dirname, '../fixtures/aiDatasetDefinitionsBefore.json'), 'utf8');
   const compatible = structuredClone(definitions);
+  const choices = compatible.find(item => item.function.name === 'list_choices').function;
+  const oldChoices = JSON.parse(baseline).find(item => item.function.name === 'list_choices').function;
+  expect(choices.description).toContain('分类清单也可能按外发容量分页');
+  expect(choices.description).toContain('hasMore=true时使用nextOffset继续');
+  choices.description = oldChoices.description;
+  expect(choices.parameters.properties.filter.description).toContain('原尾号（含前导零，如 "0001"）填入 filter');
+  delete choices.parameters.properties.filter.description;
   const query = compatible.find(item => item.function.name === 'query_data').function;
   const oldQuery = JSON.parse(baseline).find(item => item.function.name === 'query_data').function;
   expect(query.description).toContain('work-salary工资登记历史（按日期范围查询）');
@@ -38,13 +48,17 @@ test('legacy definitions preserve structure except incomeDesc and the explicit s
   expect(query.parameters.properties.cursor.maxLength).toBe(2048);
   delete query.parameters.properties.resolution;
   delete query.parameters.properties.cursor;
+  // 2026-11-18（PLAN_AI_REGEX_OVERHAUL 批次二）：cardRef 为新增引用参数，与 resolution/cursor
+  // 同款处理——不进冻结基线，由 schema 契约测试与能力门禁覆盖。
+  delete query.parameters.properties.cardRef;
+  // v3Tools 的 query_data 是平参数（无 anyOf 分支），分支形态仅存在于 modelToolDefinitions。
   query.parameters.properties.cardTypes.description = oldQuery.parameters.properties.cardTypes.description;
   const sorts = query.parameters.properties.sort.enum;
   expect(sorts.filter(sort => sort === 'incomeDesc')).toHaveLength(1);
   sorts.splice(sorts.indexOf('incomeDesc'), 1);
   expect(JSON.stringify(compatible)).toBe(baseline);
 });
-test('all 23 dataset domains and their insertion order retain the independent public contract', () => {
+test('all 24 dataset domains and their insertion order retain the independent public contract', () => {
   expect(DATASETS).toEqual(fixedDatasets);
   expect(Object.keys(DATASETS)).toEqual(Object.keys(fixedDatasets));
 });
@@ -69,10 +83,16 @@ test('725 pre-refactor tool cases retain result JSON, error code/status/message 
     expect({ title: sample.title, actual }).toEqual({ title: sample.title, actual: sample.expected });
   }
 });
-test('384 pre-refactor finance reader cases retain result JSON and rejection behavior', () => {
+test('384 finance reader cases retain behavior except supported monthly category filtering', () => {
   for (const sample of before.financeCases) {
     const actual = resultOf(() => prepareFinanceDatasetQuery(sample.args));
     if (actual.ok) { delete actual.value.resolution; delete actual.value.limitExplicit; delete actual.value.cursor; }
+    if (actual.ok && !sample.expected.ok && sample.args.datasetId === 'finance-monthly' && sample.args.filter) {
+      const unfiltered = prepareFinanceDatasetQuery({ ...sample.args, filter: '' });
+      expect(actual.value).toMatchObject({ datasetId: unfiltered.datasetId, direction: unfiltered.direction,
+        limit: unfiltered.limit, sort: unfiltered.sort, filter: sample.args.filter });
+      continue;
+    }
     expect({ args: sample.args, actual }).toEqual({ args: sample.args, actual: sample.expected });
   }
 });
@@ -102,11 +122,10 @@ test.each([
       message: '查询筛选或排序参数无效' } });
   }
 });
-test('monthly nonempty text is still rejected in the reader rather than silently ignored or rejected early', () => {
+test('monthly category text reaches the reader as a literal predicate', () => {
   const args = validateTool('query_data', { datasetId: 'finance-monthly', filter: '购汇' }, before.today);
   expect(args.filter).toBe('购汇');
-  expect(resultOf(() => prepareFinanceDatasetQuery(args))).toMatchObject({ ok: false,
-    error: { code: 'AI_TOOL_ARGUMENT_INVALID', status: 400 } });
+  expect(resultOf(() => prepareFinanceDatasetQuery(args))).toMatchObject({ ok: true, value: { filter: '购汇' } });
 });
 test.each(['direction', 'sort', 'groupBy', 'cardTypes'])('%s null retains its existing Joi error code and field diagnostic', field => {
   const actual = resultOf(() => validateTool('query_data', { datasetId: 'finance-monthly', [field]: null }, before.today));

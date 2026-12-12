@@ -1,6 +1,6 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 const scope = { startDate: '2026-06-01', endDate: '2026-06-30' };
 function dataset(datasetId) {
   const monthly = datasetId === 'finance-monthly';

@@ -2,8 +2,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Database forbidden'); }),
   getConnection: jest.fn(() => { throw new Error('Database forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
-const { moneyLiterals, recoverMissingAmountEvidence, validateAmountEvidence } = require('../../src/modules/ai/service/v3Evidence');
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Provider forbidden'); }) }));
+const { moneyLiterals, recoverMissingAmountEvidence, validateAmountEvidence } = require('../../src/modules/ai/service/claims/v3Evidence');
 const source = '需要的 今晚买菜花了 30 块 8 毛 2 然后买鸭肉花了 20 块 4 毛 然后去了趟超市 买了点生活物品 花了 123 块 6 都是用的农业银行卡付的';
 const turns = ['晚上好啊', '这个月是几月份', source];
 const proposal = (amount, extra = {}) => ({ kind: 'transaction.create', fields: { amount, currency: 'CNY',
@@ -125,4 +125,128 @@ test('full-width literal recovery retains the exact original quote', () => {
   const recovered = recoverMissingAmountEvidence(proposal('30.82'), [raw]);
   expect(recovered.evidence).toEqual({ sourceTurn: 0, quote: raw });
   expect(() => validateAmountEvidence(recovered, '30.82', [raw])).not.toThrow();
+});
+
+
+// ---- 追加178：repairTransactionAmountEvidence（转写责任反转，Plan_AI_EVIDENCE_TRANSCRIPTION_INVERSION A1）----
+const { repairTransactionAmountEvidence } = require('../../src/modules/ai/service/claims/v3Evidence');
+const repairSource = '买了烧鸭36.8元，买水2块，去超市买东西花了14.8元';
+
+test('a verbatim quote carrying the amount keeps the exact original proposal reference', () => {
+  const input = proposal('36.80', { evidence: { sourceTurn: 0, quote: '买了烧鸭36.8元' } });
+  expect(repairTransactionAmountEvidence(input, [repairSource])).toBe(input);
+});
+test.each([
+  ['买烧鸭花了 36.8', '36.80'], ['买水花了 2 块', '2.00'], ['去超市买东西花了 14.8', '14.80'],
+])('paraphrased quote evidence is rebuilt from the pointed turn itself: %s', (paraphrase, amount) => {
+  const input = proposal(amount, { evidence: { sourceTurn: 0, quote: paraphrase } });
+  const output = repairTransactionAmountEvidence(input, [repairSource]);
+  expect(output).not.toBe(input);
+  expect(output.evidence).toEqual({ sourceTurn: 0, quote: repairSource });
+  expect(output.fields).toBe(input.fields);
+  expect(() => validateAmountEvidence(output, amount, [repairSource])).not.toThrow();
+});
+test('a substring quote naming the wrong clause is widened, and duplicate amounts in one turn do not block repair', () => {
+  const duplicateSource = '买水2块和买笔2块都是余额付的';
+  const input = proposal('2.00', { evidence: { sourceTurn: 0, quote: '买水花了 2 块' } });
+  const output = repairTransactionAmountEvidence(input, [duplicateSource]);
+  expect(output.evidence.quote).toBe(duplicateSource);
+  expect(() => validateAmountEvidence(output, '2.00', [duplicateSource])).not.toThrow();
+});
+test('repair preserves auxiliary evidence keys the model provided', () => {
+  const input = proposal('36.80', { evidence: { sourceTurn: 1, quote: '烧鸭那笔花了 36块8',
+    transactionSourceTurn: 0, transactionQuote: '买了烧鸭36.8元' } });
+  const output = repairTransactionAmountEvidence(input, ['买了烧鸭36.8元', '烧鸭那笔是36块8，微信付的']);
+  expect(output.evidence).toEqual({ sourceTurn: 1, quote: '烧鸭那笔是36块8，微信付的',
+    transactionSourceTurn: 0, transactionQuote: '买了烧鸭36.8元' });
+});
+test('a source turn without the amount literal is never rescued across turns', () => {
+  const input = proposal('36.80', { evidence: { sourceTurn: 0, quote: '买烧鸭花了 36.8' } });
+  const output = repairTransactionAmountEvidence(input, ['今天天气不错']);
+  expect(output).toBe(input);
+  expect(() => validateAmountEvidence(output, '36.80', ['今天天气不错'])).toThrow('草稿金额缺少用户原话依据，请明确金额后再试');
+});
+test('missing evidence stays the recovery path, not the repair path', () => {
+  const input = proposal('36.80', { evidence: null });
+  expect(repairTransactionAmountEvidence(input, [repairSource])).toBe(input);
+});
+test.each([
+  ['budget.create', 'budgetAmount', '1500'],
+  ['fixedAsset.create', 'buyPrice', '36.80'],
+])('non-transaction kinds keep their own amount gates: %s', (kind, field, amount) => {
+  const input = { kind, fields: { [field]: amount, currency: 'CNY' }, evidence: { sourceTurn: 0, quote: '买烧鸭花了 36.8' } };
+  expect(repairTransactionAmountEvidence(input, [repairSource])).toBe(input);
+});
+test('non-CNY and unformatted amounts are outside the repair contract', () => {
+  const foreign = proposal('36.80', { fields: { amount: '36.80', currency: 'HKD', direction: 0, transDate: '2026-11-08', accountRef: null, categoryRef: 'r_synthetic', payMethod: '银行卡' }, evidence: { sourceTurn: 0, quote: '转述' } });
+  expect(repairTransactionAmountEvidence(foreign, [repairSource])).toBe(foreign);
+  const fourDigits = proposal('0.8658', { evidence: { sourceTurn: 0, quote: '转述' } });
+  expect(repairTransactionAmountEvidence(fourDigits, ['净值0.8658'])).toBe(fourDigits);
+  const zero = proposal('0.00', { evidence: { sourceTurn: 0, quote: '转述' } });
+  expect(repairTransactionAmountEvidence(zero, [repairSource])).toBe(zero);
+});
+test('an out-of-range source turn is left for the existing validation rejection', () => {
+  const input = proposal('36.80', { evidence: { sourceTurn: 9, quote: '买烧鸭花了 36.8' } });
+  expect(repairTransactionAmountEvidence(input, [repairSource])).toBe(input);
+});
+test('oversized turn texts stay outside repair, matching the recovery discipline', () => {
+  const long = `${repairSource}${'很好'.repeat(800)}`;
+  const input = proposal('36.80', { evidence: { sourceTurn: 0, quote: '买烧鸭花了 36.8' } });
+  expect(repairTransactionAmountEvidence(input, [long])).toBe(input);
+});
+test('seventeen carried sources keep the sixteen-source protocol bound', () => {
+  const input = proposal('36.80', { evidence: { sourceTurn: 16, quote: '买烧鸭花了 36.8' } });
+  expect(repairTransactionAmountEvidence(input, [...Array(16).fill('占位'), repairSource])).toBe(input);
+});
+
+// ---- 追加179（S1）：repairTransactionDateEvidence ----
+const { repairTransactionDateEvidence, repairScopedAmountEvidence, validateDateEvidence } = require('../../src/modules/ai/service/claims/v3Evidence');
+const dateTurn = '昨天买菜30元，今天又买了水果15元，都用余额';
+
+test('paraphrased dateQuote is rebuilt from the pointed date turn itself', () => {
+  const input = proposal('30.00', { evidence: { sourceTurn: 0, quote: '买了菜', dateSourceTurn: 0, dateQuote: '昨天 买了菜' } });
+  const output = repairTransactionDateEvidence(input, [dateTurn]);
+  expect(output.evidence).toEqual({ sourceTurn: 0, quote: '买了菜', dateSourceTurn: 0, dateQuote: dateTurn });
+  expect(() => validateDateEvidence('2026-11-14', output.evidence.dateQuote, '2026-11-15')).not.toThrow();
+});
+test('a verbatim dateQuote keeps the exact original reference', () => {
+  const input = proposal('30.00', { evidence: { sourceTurn: 0, quote: '买了菜', dateSourceTurn: 0, dateQuote: '昨天买菜30元' } });
+  expect(repairTransactionDateEvidence(input, [dateTurn])).toBe(input);
+});
+test.each([
+  ['absent date pair stays untouched', { sourceTurn: 0, quote: '买了菜' }],
+  ['null dateQuote keeps the pairing rejection to the gate', { sourceTurn: 0, quote: '买了菜', dateSourceTurn: 0, dateQuote: null }],
+])('%s', (name, evidence) => {
+  const input = proposal('30.00', { evidence });
+  expect(repairTransactionDateEvidence(input, [dateTurn])).toBe(input);
+});
+test('oversized or missing date turns stay outside repair', () => {
+  const input = proposal('30.00', { evidence: { sourceTurn: 0, quote: '买了菜', dateSourceTurn: 0, dateQuote: '转述' } });
+  expect(repairTransactionDateEvidence(input, [`${dateTurn}${'很好'.repeat(800)}`])).toBe(input);
+  expect(repairTransactionDateEvidence(input, [])).toBe(input);
+});
+
+// ---- 追加179（S2）：repairScopedAmountEvidence ----
+const budget = (amount, evidence, extra = {}) => ({ kind: 'budget.create', fields: { title: '购物预算', budgetAmount: amount }, evidence, ...extra });
+const budgetMessage = '帮我建一个购物预算1500元，月周期，从2026-11-20开始';
+
+test('paraphrased scoped budget evidence is rebuilt from the current business message', () => {
+  const input = budget('1500', { sourceTurn: 0, quote: '建预算 一千五' });
+  const output = repairScopedAmountEvidence(input, budgetMessage);
+  expect(output.evidence).toEqual({ sourceTurn: 0, quote: budgetMessage });
+  expect(() => validateAmountEvidence(output, '1500', [budgetMessage])).not.toThrow();
+});
+test('verbatim scoped evidence keeps the exact original reference', () => {
+  const input = budget('1500', { sourceTurn: 0, quote: '购物预算1500元' });
+  expect(repairScopedAmountEvidence(input, budgetMessage)).toBe(input);
+});
+test('an amount absent from the business message is never invented', () => {
+  const input = budget('2500', { sourceTurn: 0, quote: '建预算' });
+  expect(repairScopedAmountEvidence(input, budgetMessage)).toBe(input);
+});
+test.each([
+  ['todo.create carries no scoped amount field', { kind: 'todo.create', fields: { content: 'x' }, evidence: { sourceTurn: 0, quote: 'x' } }],
+  ['missing evidence envelope stays the recovery path', { kind: 'budget.create', fields: { budgetAmount: '1500' }, evidence: null }],
+])('%s', (name, input) => {
+  expect(repairScopedAmountEvidence(input, budgetMessage)).toBe(input);
 });

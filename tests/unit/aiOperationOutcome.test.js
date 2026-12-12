@@ -1,4 +1,4 @@
-const { buildOperationOutcome } = require('../../src/modules/ai/service/operationOutcome');
+const { buildOperationOutcome } = require('../../src/modules/ai/service/orchestration/operationOutcome');
 
 test('a source-free chat cannot report formal writes or fabricate an artifact', () => {
   expect(buildOperationOutcome()).toEqual({ version: 1, state: 'none', formalWriteExecuted: false,

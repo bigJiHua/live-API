@@ -3,7 +3,7 @@ jest.mock('mysql2/promise',()=>({createPool:jest.fn(()=>{throw new Error('MySQL 
 const express=require('express');const crypto=require('crypto');
 const {createAiRouter}=require('../../src/modules/ai/api');
 const {createTestService,testEnv,createMemoryCandidateStore}=require('../helpers/aiFixture');
-const {createFinancialWorkflow}=require('../../src/modules/ai/service/financialWorkflow');
+const {createFinancialWorkflow}=require('../../src/modules/ai/service/business/financialWorkflow');
 const fields={amount:'39.91',direction:0,currency:'CNY',transDate:'2026-11-05',accountId:'fixture_balance',categoryId:'fixture_food',payMethod:'微信',remark:'午饭'};
 let server,base,service,provider,saveCandidate;
 beforeAll(async()=>{

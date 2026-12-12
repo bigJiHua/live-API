@@ -1,5 +1,17 @@
 # 2026-11-13 变更记录
 
+## APP AI 额度与超时接入（追加176）
+
+负责人要求接入 APP AI 设置中遗漏的“额度与超时”。主站按钮、页面与保存接口均已有，遗漏仅在 APP 专用离线 router：`web/webview-ai/main.js` 没有 `/ai/budget-settings`，点击被通配路由送回聊天。新增 `BudgetSettings.vue` 导入及路由两行，复用原页面与通用原生请求桥，不重做表单或修改后端预算语义。
+
+新增离线路由回归 3 项并纳入 `test:ai`；预算联合定向 **6/6**，Web `test:ai` **457/457**，全部 `ai*.test.mjs` **498/498**，均无失败（计数有交集，不相加）。备份旧 router 的实际 Vue Router 反证可复现重定向 `/ai`。专用 Vite 构建成功，新产物已更新到 APP assets，逐文件 SHA256 一致；原入口、配置、assets 和旧构建保留备份。prod/fake Kotlin 编译 **BUILD SUCCESSFUL**，保留既有 API_HOST 空、forceDark 弃用与大 chunk 警告，不做无关改动。
+
+本地 HTTP 模拟验收覆盖静态产物、预算读取、真实 AES-CBC 请求体与 stash-ID、保存/恢复默认、一次失败不改已保存状态；没有代理真实后端或收费模型调用。**浏览器 GUI 未验收通过**：snapshot 空、title 未更新，截图报 surface preparation timeout，预览日志未收到 IAB 请求。仅本任务的 5197 模拟服务已停止，脚本保留。
+
+**未打 APK、未安装、未发布；未改 Kotlin、后端、环境或真实账号额度**。设备必须重新打包安装后才能看到新 assets，再验收入口、真实读取保存、键盘滚动和页内/系统返回；本次不以模拟验证替代设备验收。
+
+证据与完整范围：[验收记录](../../temp/api-tools-oneoff/app-ai-budget-settings-20261113/VERIFICATION.md)；续接步骤：[归档 PLAN](../../temp/ALL_PLAN_md/PLAN_APP_AI_BUDGET_SETTINGS.md)。构造书 §0.5/§5.6、核实清单及 Web/API README 已同步。
+
 ## API 主 README 目录与接手入口更新
 
 按当前目录、路由、`package.json` 和环境说明更新 `api/README.md`，不改业务代码或运行配置。
@@ -113,3 +125,35 @@ API默认AI回归232套/5266项通过；新真MySQL/HTTP专项3项通过（本�
 剩余项与边界：`AI_SEARCH_*` 未配置（`requiresSearch` 用例逐项 SKIP、不计通过，按交接不新增凭据／不开付费搜索）；生产按 `PLAN_AI_PROD_ROLLOUT` 另行决策、**未开闸**；8/8 仅 `sensenova-6.8-flash` × 8 个种子定向用例，**非全量黄金集（32 用例）**、非其他供应商。质量观察（非严格失败，按交接「不为措辞反复付费」只记录不复跑）：8 场 `fallback=是`（措辞异于 scripted 基线）、工具序列 `≠（仅记录）`、个别正文排版碎片化（asset-composition「## 净资产」标题下为空／观察列表缺第 1 项，fund-holdings 段落断裂）。
 
 证据：[回归汇总](../../temp/api-logs-archive/ai-regression-20261113-qoder/REGRESSION_SUMMARY.md)、[商汤报告](../../temp/api-logs-archive/ai-eval/2026-11-13/REVIEW_2026-11-13_AI_EVAL_sensenova-6.8-flash.md)、[离线日志](../../temp/api-logs-archive/ai-regression-20261113-qoder/api-offline.log)、[Web 日志](../../temp/api-logs-archive/ai-regression-20261113-qoder/web-ai.log)、[真库日志](../../temp/api-logs-archive/ai-regression-20261113-qoder/api-real.log)、[商汤日志](../../temp/api-logs-archive/ai-regression-20261113-qoder/api-eval-live.log)。一次性只读脚本均在 `temp/api-tools-oneoff/`。本会话未改任何 `api/src`／`.env`／生产配置，未 git 提交／恢复。
+
+## AI 校验错误在本轮预算内纠错
+
+按负责人本轮要求，可纠正的模型工具参数、最终 JSON/字段、金额和日期原话证据、引用、基金收益明细、图表、必要查询证据及完成声明错误反馈给 AI，不直接结束会话。首次处理与纠错合计最多 5 次模型调用，继续受 8 次工具、token、整轮期限及授权约束；连续无效候选到上限返回 AI_VALIDATION_EXHAUSTED，只保留一次失败终态。
+
+最终结果纠错不开放工具；缺少必要查询且预算足够时，仅开放 query_data/list_choices 补齐只读证据。错误反馈包含阶段、字段/规则、纠正要求和剩余次数，失败候选经擦除后标记为不可信数据，不充当用户原话。重复错误参数占用验证次数与工具额度，成功查询沿用本轮缓存。
+
+保存前预检声明，保存事务仍按实际产物和回执复验。权限、身份、连接、数据库、取消和预算故障立即停止；保存阶段不重试，不重复执行已完成的记忆操作。当前规则同步到 Docs/docs/ai/boundary.md 和 Docs/docs/ai/PLAN/v3/README.md。
+
+验证：npm run test:ai -- --silent --no-verbose，237 套 / 5308 项全部通过，0 失败；覆盖金额后日期纠正并在第 5 次调用成功、重复错误到上限、原话缺信息转具体问题、只读查询补证、存储失败不重放、已有记忆回执与未核验思考不误发布。无真实模型付费调用、无生产部署。
+
+证据：../../temp/model-recovery-final-jest.log、../../temp/model-recovery-final-results.json。
+
+## 待补金额与具体交易续接确认
+
+修复「中午吃了一份麻辣烫，用招商银行卡付的」追问后补「17 块 8 毛 6，信用卡」被误判为未授权历史草稿：缺金额可保存非执行待补任务；金额回复识别为同笔补充，金额与交易来源分别校验，保留原日期、银行及后续卡类型选择。其它历史消费金额不能被挪来填缺项，证据或日期错误继续在原请求 5 次总调用预算内反馈模型。
+
+近期旧会话缺可信待补状态时展示具体交易续接确认，绑定本人聊天、任务、版本和单笔索引；确认前不保存草稿，不自动携带确认任务。前端弹窗显示原话、日期及金额，取消、版本变化和卸载不触发恢复。确认后复用本人候选核验及本地草稿流程，仍需人工核对确认入账；已有草稿及已入账交易不重新生成。查询、闲聊及笼统更正要求模型澄清，不能覆盖现有待补任务。缺金额卡片引导在聊天补充，工具候选数量改为「账户与分类选项 N 项」。
+
+完整离线回归：后端 238 套 / 5329 项全部通过，前端 462 项全部通过，Web 构建成功。覆盖三份近期草稿窗口之外的原交易回执去重；提示词版本更新到 life-assistant-v4.28，版本更新后的最终定向证据为 ../../temp/pending-release-results.json 与 ../../temp/pending-release-jest.log。
+
+验证记录见 ../../temp/pending-final-results.json、../../temp/pending-final-jest.log、../../temp/pending-web-test.log 与 ../../temp/pending-web-build.log；使用离线模型脚本及真实服务/前端组件，不调用真实供应商或生产库，不部署。
+
+## AI 全部拦截规则定稿与最终拍板（文档裁决）
+
+按负责人授权，正式定稿 [AI 拦截规则](../../Docs/docs/ai/interception-policy.md)、[主要检查逐项决定](../../Docs/docs/ai/interception-method-decisions.md)和[错误码处置矩阵](../../Docs/docs/ai/interception-error-decisions.md)。所有检查继续执行；保存前模型错误在同请求五次总调用预算内纠正，事实缺失、能力授权、具体核对、状态刷新、原回执、系统故障、限额和硬约束分别处理。共享码必须证明服务器规则、来源、阶段和副作用，不能只按错误码自动重试或弹授权。已有成功效果只读复用，提交及未定结果不重放。
+
+覆盖原收集的 **96 项主要检查、199 个错误码**；定稿重新扫描 **142 个 JS 文件、964 个静态候选、0 解析失败**，全部关联处置模板或规则家族。静态候选包含构造、辅助调用和反馈描述，不等于独立业务规则。原收集表及脚本保留，新增最终规则引用；AI 文档入口、边界和 V3 历史计划同步优先级。实施缺口、P0/P1 顺序和 13 条必须通过的验收见正式规则 §8–9。
+
+本轮仅修改文档与审计产物，未改应用运行代码、配置或数据库，未再次运行应用全量回归或调用真实模型，未提交及部署。静态核验 **12 项通过**：全覆盖、唯一分类、无批准绕过、**1,816 个文档链接/源码行定位有效**，扫描范围 142 个源码文件相对定稿快照 SHA-256 无漂移。规则定稿不表示全部恢复分支已经接通或获得生产放行。
+
+证据：[最终入口](../../temp/ai-interception-audit-20261113/定稿与最终拍板.md)、[机器可读裁决](../../temp/ai-interception-audit-20261113/final-decisions.json)、[覆盖及链接核验](../../temp/ai-interception-audit-20261113/final-decision-verification.json)。重现命令：在审计目录依次运行 `node finalize-decisions.cjs` 和 `node verify-final-decisions.cjs`。

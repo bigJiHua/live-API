@@ -1,14 +1,14 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live database forbidden'); }), getConnection: jest.fn(() => { throw new Error('Live database forbidden'); }) }));
-jest.mock('../../src/modules/ai/service/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
+jest.mock('../../src/modules/ai/service/core/deepseek', () => ({ deepseekChat: jest.fn(() => { throw new Error('Live provider forbidden'); }) }));
 const observations = [], mode = 'production';
 const crypto = require('crypto');
-const { createV3Service } = require('../../src/modules/ai/service/v3Service');
-const { createPreviewStore } = require('../../src/modules/ai/service/analysisPreviews');
-const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/v3Evidence');
-const { validateTool } = require('../../src/modules/ai/service/v3Tools');
-const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/v3Schema');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/queryContext');
+const { createV3Service } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { createPreviewStore } = require('../../src/modules/ai/service/query/analysisPreviews');
+const { validateAmountEvidence, validateDateEvidence, moneyLiterals } = require('../../src/modules/ai/service/claims/v3Evidence');
+const { validateTool } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { validateOutput, parseSingleJsonObject } = require('../../src/modules/ai/service/orchestration/v3Schema');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/query/queryContext');
 const id = () => crypto.randomUUID();
 const now = () => new Date('2026-11-07T04:00:00Z');
 const final = output => ({ role: 'assistant', content: JSON.stringify({ answer: '请核对', proposal: null, ...output }) });
@@ -183,5 +183,5 @@ test('card metadata cannot prefill a virtual payment account as its target', asy
 afterAll(() => {
   expect(require('../../src/common/config/db').execute).not.toHaveBeenCalled();
   expect(require('../../src/common/config/db').getConnection).not.toHaveBeenCalled();
-  expect(require('../../src/modules/ai/service/deepseek').deepseekChat).not.toHaveBeenCalled();
+  expect(require('../../src/modules/ai/service/core/deepseek').deepseekChat).not.toHaveBeenCalled();
 });

@@ -1,7 +1,7 @@
-const { buildQueryTaskBindings, selectQueryTaskBinding } = require('../../src/modules/ai/service/queryTaskBindings');
-const { resolveQueryArgs } = require('../../src/modules/ai/service/queryContext');
+const { buildQueryTaskBindings, selectQueryTaskBinding } = require('../../src/modules/ai/service/query/queryTaskBindings');
+const { resolveQueryArgs } = require('../../src/modules/ai/service/query/queryContext');
 jest.mock('../../src/common/config/db', () => ({ execute: () => { throw new Error('Public database forbidden'); } }));
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
 const today = '2026-11-09';
 test('two different subjects retain their own dates and chart requirements', () => {
   const bindings = buildQueryTaskBindings({ message: '最近三个月哪张借记卡支出最高？同时看6月收支，给柱状图。', today });

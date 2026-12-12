@@ -1,11 +1,11 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(), getConnection: jest.fn() }));
 const db = require('../../src/common/config/db');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
 const { createAiService } = require('../../src/modules/ai/service');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
 const { createMemoryRequestGuard } = require('../helpers/aiRequestFixture');
 const { createTestRepository } = require('../helpers/aiFixture');
-const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/queryContext');
+const { buildQueryContext, attachQueryResults } = require('../../src/modules/ai/service/query/queryContext');
 // 2026-11-08：provider 只从数据库层读取，测试用内存接入商代替 .env 凭据。
 function seededSettingsStore() {
   const store = createSettingsStore();
@@ -391,4 +391,31 @@ test('the service waits for history durability before returning an answer', asyn
   finish();
   expect((await run).answer).toBe('answer');
   await service.close();
+});
+
+// 2026-11-17：本轮模型消耗（usage）与上下文规模（context）随答复落在 meta.business.request 里，
+// 历史接口此前不投影它们 → 刷新页面后消息上的 Tokens 与消耗明细都会消失。
+test('history restores the turn usage and context scale of the reply', async () => {
+  const row = { id: 9, role: 'assistant', content: '答复', created_at: null, draft_id: null,
+    turn_sent_at: 1763340000000, topic_boundary: null,
+    meta: { turnId: 'turn_1', sentAt: 1763340000000,
+      business: { contractVersion: 3, request: { requestId: 'turn_1',
+        usage: { prompt_tokens: 17646, completion_tokens: 693, total_tokens: 18339, cached_tokens: 17408 },
+        context: { messageCount: 13, messageChars: 6636, messageBytes: 11250, bodyBytes: 44526,
+          estimatedTokens: 14791, providerCalls: 1 } } } } };
+  db.execute.mockImplementation(async sql => (sql.includes('FROM ai_message') ? [[row]] : [[{ id: 'conversation' }]]));
+  const messages = await createConversationStore().messages('owner', 'conversation');
+  const assistant = messages.find(item => item.role === 'assistant');
+  expect(assistant.usage).toEqual({ prompt_tokens: 17646, completion_tokens: 693, total_tokens: 18339, cached_tokens: 17408 });
+  expect(assistant.context).toMatchObject({ messageCount: 13, bodyBytes: 44526, estimatedTokens: 14791 });
+});
+
+test('history without usage or context stays clean', async () => {
+  const plain = { id: 10, role: 'assistant', content: '答复', created_at: null, draft_id: null,
+    turn_sent_at: 1763340000000, topic_boundary: null, meta: { turnId: 'turn_2' } };
+  db.execute.mockImplementation(async sql => (sql.includes('FROM ai_message') ? [[plain]] : [[{ id: 'conversation' }]]));
+  const messages = await createConversationStore().messages('owner', 'conversation');
+  const assistant = messages.find(item => item.role === 'assistant');
+  expect(assistant.usage).toBeUndefined();
+  expect(assistant.context).toBeUndefined();
 });

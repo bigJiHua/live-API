@@ -1,4 +1,4 @@
-const { assertResultClaims } = require('../../src/modules/ai/service/v3Claims');
+const { assertResultClaims } = require('../../src/modules/ai/service/claims/v3Claims');
 
 test.each(['也已更新账户余额。', '同时已修改账本。', 'I have updated the ledger.',
   'I have modified your account balance.', 'We have transferred the money.', 'I have posted the transaction.'])
@@ -75,6 +75,37 @@ test.each([
   '我已查询还款历史，以下是登记记录。',
 ])('operation nouns in read-only statements do not assert a mutation: %s', answer => {
   expect(() => assertResultClaims(answer, { artifacts: [], currentReceipts: [] })).not.toThrow();
+});
+
+describe.each(['business', 'prose'])('read-only editing fields in %s scope', scope => {
+  test.each([
+    '本次已按更新时间排序。',
+    '已按修改时间排列如下。',
+    '本轮已查询更新后的账户余额。',
+    '本次已按最后修改日期排列。',
+    '我已查看删除记录。',
+    '本次已显示删除状态。',
+    '如果我已查看更新时间并已更新账本，就应当提供回执。',
+  ])('a read predicate governs the field or version qualifier: %s', answer => {
+    expect(() => assertResultClaims(answer, { scope })).not.toThrow();
+  });
+  test.each([
+    '本次已按更新时间排序，并已修改账本。',
+    '本轮已查询更新后的账户余额；我已经更新了账户余额。',
+    '我已查看删除记录，本次已删除这个待办。',
+    '我已查询并更新账户余额。',
+    '我已查询后修改账本。',
+    '本次已更新账户余额。',
+    '本次已删除这个待办。',
+    '本轮已查询更新后的账户余额，我已经完成入账。',
+    '本次已按修改时间排列，我已经支付了这笔款项。',
+    '已按修改时间排列并已更新账户余额。',
+    '已按修改时间排列然后已删除这个待办。',
+    '已按更新时间排序并完成入账。',
+  ])('a separate formal effect still requires its actual receipt: %s', answer => {
+    expect(() => assertResultClaims(answer, { scope }))
+      .toThrow(expect.objectContaining({ code: 'AI_RESULT_CLAIM_MISMATCH' }));
+  });
 });
 
 test.each([

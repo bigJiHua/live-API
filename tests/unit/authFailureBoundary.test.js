@@ -172,12 +172,11 @@ describe.each(['guard', 'refresh'])('%s 的数据库/认证错误边界', (kind)
   });
 });
 
-it('settings GET 未携带 Cookie 仍返回业务 401，保留临时探针', async () => {
+it('settings GET 未携带 Cookie 仍返回业务 401（探针已随 2026-11-15 根因定位移除）', async () => {
   const { body, next } = await callBoundary('guard', null);
   expect(body).toEqual({ status: 401, message: '未提供认证令牌' });
   expect(db.execute).not.toHaveBeenCalled();
   expect(next).not.toHaveBeenCalled();
-  expect(console.warn).toHaveBeenCalled();
 });
 
 it('刷新签发发生运行时异常：500，不误报 401 或泄漏错误详情', async () => {

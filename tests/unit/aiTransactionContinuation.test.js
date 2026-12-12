@@ -1,7 +1,7 @@
 jest.mock('../../src/common/config/db',()=>({execute:()=>{throw new Error('Public DB forbidden');}}));
 jest.mock('mysql2/promise',()=>({createPool:()=>{throw new Error('MySQL forbidden');}}));
 const crypto=require('crypto');
-const {assertContinuable,supplementFields,isSourceLessSupplement}=require('../../src/modules/ai/service/transactionContinuation');
+const {assertContinuable,supplementFields,isSourceLessSupplement}=require('../../src/modules/ai/service/business/transactionContinuation');
 const {createLegacyTestService: createTestService,createMemoryCandidateStore,createMemoryConversationStore}=require('../helpers/aiFixture');
 const now=()=>new Date('2026-11-06T04:00:00Z');
 const candidate=()=>({status:'pending',eligible:true,source:'user-readonly',conversationId:'same',expiresAt:now().getTime()+900000,

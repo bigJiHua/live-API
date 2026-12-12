@@ -1,7 +1,7 @@
-const { buildModelToolDefinitions, queryDataDefinition } = require('../../src/modules/ai/service/modelToolDefinitions');
-const { definitions: business } = require('../../src/modules/ai/service/v3Tools');
-const { memoryDefinitions } = require('../../src/modules/ai/service/memoryTools');
-const { historyDefinitions } = require('../../src/modules/ai/service/historyTools');
+const { buildModelToolDefinitions, queryDataDefinition } = require('../../src/modules/ai/service/orchestration/modelToolDefinitions');
+const { definitions: business } = require('../../src/modules/ai/service/orchestration/v3Tools');
+const { memoryDefinitions } = require('../../src/modules/ai/service/memory/memoryTools');
+const { historyDefinitions } = require('../../src/modules/ai/service/conversation/historyTools');
 
 // Interpret the generated standard JSON Schema independently. No expected
 // permission or sort value comes from datasetCapabilities.
@@ -32,7 +32,7 @@ function accepts(schema, value) {
 const definition = queryDataDefinition();
 const schema = definition.function.parameters;
 const fixedIds = ['finance-monthly', 'finance-categories', 'finance-transactions', 'finance-daily', 'account-balances',
-  'card-cards', 'card-counts', 'card-monthlyConsumption', 'card-bills', 'card-repayments', 'card-pools',
+  'card-cards', 'card-counts', 'card-monthlyConsumption', 'card-transactions', 'card-bills', 'card-repayments', 'card-pools',
   'budget-plans', 'todo-events', 'work-salary', 'work-rules', 'asset-snapshots', 'asset-registers', 'asset-composition',
   'asset-comparison', 'fixedAsset-saved', 'fund-holdings', 'fund-history', 'installment-plans'];
 
@@ -88,8 +88,9 @@ test('grouping and card types cannot migrate to unrelated datasets', () => {
       .toBe(['card-counts', 'card-monthlyConsumption'].includes(datasetId));
   }
 });
-test('monthly filter is unavailable instead of producing a reader rejection', () => {
-  for (const filter of ['购汇', '', null]) expect(accepts(schema, { datasetId: 'finance-monthly', filter })).toBe(false);
+test('monthly filter is available for category text', () => {
+  for (const filter of ['购汇', '', null]) expect(accepts(schema, { datasetId: 'finance-monthly', filter })).toBe(true);
+  expect(accepts(schema, { datasetId: 'finance-monthly', filter: false })).toBe(false);
   expect(accepts(schema, { datasetId: 'finance-transactions', filter: '购汇' })).toBe(true);
 });
 test.each([

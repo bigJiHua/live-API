@@ -11,13 +11,13 @@ jest.mock('axios', () => ({ get: jest.fn(), post: jest.fn() }));
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
-const { createSettingsStore } = require('../../src/modules/ai/service/settings');
-const { createPreferenceStore } = require('../../src/modules/ai/service/preferences');
-const { createConversationStore } = require('../../src/modules/ai/service/conversations');
-const { createDataGrantStore } = require('../../src/modules/ai/service/dataGrant');
+const { createSettingsStore } = require('../../src/modules/ai/service/core/settings');
+const { createPreferenceStore } = require('../../src/modules/ai/service/memory/preferences');
+const { createConversationStore } = require('../../src/modules/ai/service/conversation/conversations');
+const { createDataGrantStore } = require('../../src/modules/ai/service/business/dataGrant');
 const { encryptField } = require('../../src/common/utils/fieldCrypto');
 const { createTestService, testEnv } = require('../helpers/aiFixture');
-const { getConfig } = require('../../src/modules/ai/service/config');
+const { getConfig } = require('../../src/modules/ai/service/core/config');
 
 const env = testEnv({ AI_ALLOW_SESSION_SETTINGS: 'true', AI_BASE_URL: 'https://global.example/v1',
   AI_API_KEY: 'synthetic-global-key', AI_MODEL: 'global-model' });
@@ -316,7 +316,7 @@ test.each(['toString', '__proto__', 'constructor'])('prototype property %s is no
 
 test('normal migration runner applies the consolidated AI migration once and stays idempotent', async () => {
   const { runMigrations } = require('../../src/init/migrationRunner');
-  const filename = '019_consolidated_20261111.sql';
+  const filename = '018_consolidated_20261212.sql';
   const statements = fs.readFileSync(path.join(__dirname, '../../mysql/migrations', filename), 'utf8')
     .replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/)
     .map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
@@ -342,7 +342,7 @@ test('normal migration runner applies the consolidated AI migration once and sta
 
 test('consolidated migration creates multi-provider settings and migrates the legacy row idempotently', async () => {
   const { runMigrations } = require('../../src/init/migrationRunner');
-  const filename = '019_consolidated_20261111.sql';
+  const filename = '018_consolidated_20261212.sql';
   const statements = fs.readFileSync(path.join(__dirname, '../../mysql/migrations', filename), 'utf8')
     .replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/)
     .map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
@@ -368,7 +368,7 @@ test('consolidated migration creates multi-provider settings and migrates the le
 });
 
 test('legacy provider backfill is gated on the old or consolidated migration record', () => {
-  const sql = fs.readFileSync(path.join(__dirname, '../../mysql/migrations/019_consolidated_20261111.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '../../mysql/migrations/018_consolidated_20261212.sql'), 'utf8');
   const statements = sql.replace(/\r\n/g, '\n').split(/;\s*(?:\n|$)/)
     .map(part => part.split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim()).filter(Boolean);
   const backfill = statements.find(statement => /^INSERT IGNORE INTO `ai_provider_profile`/.test(statement));
@@ -376,6 +376,7 @@ test('legacy provider backfill is gated on the old or consolidated migration rec
   expect(backfill).toContain('`_migrations`');
   expect(backfill).toContain('023_ai_provider_profiles.sql');
   expect(backfill).toContain('019_consolidated_20261111.sql');
+  expect(backfill).toContain('018_consolidated_20261212.sql');
 });
 
 test('external conversation append uses the caller transaction without acquiring or committing another connection', async () => {

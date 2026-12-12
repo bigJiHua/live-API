@@ -1,4 +1,4 @@
-const { validCountClaims } = require('../../src/modules/ai/service/queryCountClaims');
+const { validCountClaims } = require('../../src/modules/ai/service/claims/queryCountClaims');
 function daily() {
   return { datasetId: 'finance-daily', domain: 'finance', title: '每日收支',
     columns: [{ key: 'date', type: 'date' }, { key: 'income', type: 'money' }, { key: 'expense', type: 'money' },

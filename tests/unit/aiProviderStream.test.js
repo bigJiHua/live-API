@@ -1,8 +1,8 @@
 jest.mock('axios', () => ({ post: jest.fn() }));
 const axios = require('axios');
 const { PassThrough } = require('stream');
-const { collectProviderStream } = require('../../src/modules/ai/service/providerStream');
-const { deepseekChatStream } = require('../../src/modules/ai/service/deepseek');
+const { collectProviderStream } = require('../../src/modules/ai/service/core/providerStream');
+const { deepseekChatStream } = require('../../src/modules/ai/service/core/deepseek');
 const frame = value => `data: ${JSON.stringify(value)}\n\n`;
 const delta = (value, finish = null) => frame({ choices: [{ index: 0, delta: value, finish_reason: finish }] });
 const done = 'data: [DONE]\n\n';
@@ -14,6 +14,19 @@ function replay(chunks, options = {}, end = true) {
 }
 beforeEach(() => { jest.clearAllMocks(); jest.spyOn(console, 'log').mockImplementation(() => {}); jest.spyOn(console, 'error').mockImplementation(() => {}); });
 afterEach(() => jest.restoreAllMocks());
+test('usage observed before a failed finish remains available for billing', async () => {
+  const usage = { prompt_tokens: 30, completion_tokens: 20, total_tokens: 50 }, onUsage = jest.fn();
+  const item = replay([delta({ content: 'partial' }, 'length'), frame({ choices: [], usage }), done], { onUsage });
+  await expect(item.pending).rejects.toMatchObject({ code: 'ERR_PROVIDER_FINISH' });
+  expect(onUsage).toHaveBeenCalledWith(usage);
+});
+
+test('a failing usage observer cannot alter completion parsing', async () => {
+  const item = replay([delta({ content: 'done' }, 'stop'), frame({ choices: [], usage: { total_tokens: 50 } }), done],
+    { onUsage: () => { throw new Error('observer failure'); } });
+  await expect(item.pending).resolves.toMatchObject({ message: { content: 'done' }, usage: { total_tokens: 50 } });
+});
+
 test('split UTF-8, CRLF, comments and usage-only frames preserve one completion', async () => {
   const bytes = Buffer.from(delta({ role: 'assistant', content: '中文' }).replace(/\n/g, '\r\n'));
   const offset = bytes.indexOf(Buffer.from('中')) + 1;

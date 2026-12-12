@@ -1,8 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(), getConnection: jest.fn() }));
 const crypto = require('crypto');
 const { createLegacyBusinessService: createBusinessService, explicitAmount, chartFor, SYSTEM_PROMPT } = require('../helpers/legacyBusinessService');
-const { AiError } = require('../../src/modules/ai/service/errors');
-const { parseTransactionInput } = require('../../src/modules/ai/service/transactionInput');
+const { AiError } = require('../../src/modules/ai/service/core/errors');
+const { parseTransactionInput } = require('../../src/modules/ai/service/business/transactionInput');
 const { createMemoryCandidateStore, createMemoryFinancialRepository } = require('../helpers/aiFixture');
 const id = () => crypto.randomUUID();
 const now = () => new Date('2026-11-06T03:00:00Z');

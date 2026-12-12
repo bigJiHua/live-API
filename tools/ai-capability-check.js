@@ -1,7 +1,7 @@
 // Long-lived gate: the registry is used by model exposure AND live execution.
 const assert = require('assert/strict');
-const { toolRegistry } = require('../src/modules/ai/service/toolRegistry');
-const { DATASET_CAPABILITIES } = require('../src/modules/ai/service/datasetCapabilities');
+const { toolRegistry } = require('../src/modules/ai/service/orchestration/toolRegistry');
+const { DATASET_CAPABILITIES } = require('../src/modules/ai/service/query/datasetCapabilities');
 const modes = [{}, { open: true }, { open: true, searchEnabled: true }];
 for (const mode of modes) {
   const definitions = toolRegistry.definitions(mode);

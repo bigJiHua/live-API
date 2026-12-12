@@ -1,8 +1,8 @@
 jest.mock('../../src/common/config/db', () => ({ execute: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
 jest.mock('mysql2/promise', () => ({ createPool: jest.fn(() => { throw new Error('Live DB forbidden'); }) }));
-const { buildQueryAnswer } = require('../../src/modules/ai/service/v3Service');
-const { validCountClaims } = require('../../src/modules/ai/service/queryCountClaims');
-const { validMonthlyTransactionClaims } = require('../../src/modules/ai/service/queryMonthlyProse');
+const { buildQueryAnswer } = require('../../src/modules/ai/service/orchestration/v3Service');
+const { validCountClaims } = require('../../src/modules/ai/service/claims/queryCountClaims');
+const { validMonthlyTransactionClaims } = require('../../src/modules/ai/service/prose/queryMonthlyProse');
 
 // Synthetic monthly data: the cutoff day deliberately differs from every
 // published numeric value, while wrong dates/counts sometimes collide with one.

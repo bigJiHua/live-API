@@ -1,4 +1,4 @@
-const { assertProposalIntent, validateFundEvidence, explicitAmount } = require('../../src/modules/ai/service/businessIntent');
+const { assertProposalIntent, validateFundEvidence, explicitAmount } = require('../../src/modules/ai/service/business/businessIntent');
 
 test.each([
   ['transaction.create','今天去赵一鸣买了 8.5的零食'],
@@ -56,6 +56,35 @@ test('unregistered precision actions are never authorized', () => {
 test('multiple ordinary expenses stop at one-draft boundary instead of silently choosing one amount', () => {
   expect(()=>assertProposalIntent('transaction.create','今天买菜花了3块，猪肉15块，玉米5块，煎饼13块')).toThrow(expect.objectContaining({code:'AI_MULTIPLE_TRANSACTIONS'}));
   expect(()=>assertProposalIntent('system.backup','我的备份')).toThrow();
+});
+
+test.each([
+  ['todo.create', null, 'intent.messageInvalid'], ['todo.delete', '好的', 'intent.actionMissing'],
+  ['todo.delete', '提交', 'intent.actionMissing'], ['todo.delete', '不要删除取快递待办', 'intent.negatedOrHistorical'],
+  ['todo.complete', '任务完成过吗', 'intent.negatedOrHistorical'], ['todo.delete', '查看已删除待办', 'intent.readOnly'],
+  ['todo.delete', '删除待办有什么风险', 'intent.questionOnly'], ['card.metadata', '生活卡已注销', 'intent.stateOnly'],
+  ['transaction.create', '买了3个零食', 'intent.amountMissing'], ['budget.create', '新增待办', 'intent.domainMismatch'],
+  ['fund.returnBatch', '登记基金本金', 'intent.domainMismatch'], ['fixedAsset.create', '新增待办', 'intent.domainMismatch'],
+  ['todo.create', '新增预算', 'intent.domainMismatch'], ['fixedAsset.delete', '永久删除固定资产电脑', 'intent.permanentDelete'],
+  ['system.backup', '我的备份', 'intent.backupMissing'],
+])('denied %s branches report static rules without widening intent: %s', (kind, message, rule) => {
+  let error; try { assertProposalIntent(kind, message); } catch (value) { error = value; }
+  expect(error).toMatchObject({ code: 'AI_ACTION_NOT_REQUESTED' });
+  expect(error.validationDiagnostic).toMatchObject({ stage: 'business-intent', truncated: false,
+    issues: [{ path: 'proposal.kind', rule, message: expect.any(String) }] });
+  expect(Object.getOwnPropertyDescriptor(error, 'validationDiagnostic').enumerable).toBe(false);
+  expect(JSON.stringify(error)).not.toContain(rule);
+  if (message) expect(JSON.stringify(error.validationDiagnostic)).not.toContain(message);
+});
+
+test.each([
+  ['sql.execute', '帮我执行', 'AI_ACTION_NOT_ALLOWED', 'intent.kindUnsupported'],
+  ['transaction.create', '记账还款39.91元', 'AI_ACTION_NOT_ALLOWED', 'intent.specialAccounting'],
+  ['transaction.create', '今天买菜花了3块，猪肉15块，玉米5块，煎饼13块', 'AI_MULTIPLE_TRANSACTIONS', 'intent.transactionLimit'],
+])('terminal %s branches keep their code and static diagnostic', (kind, message, code, rule) => {
+  let error; try { assertProposalIntent(kind, message); } catch (value) { error = value; }
+  expect(error).toMatchObject({ code });
+  expect(error.validationDiagnostic.issues[0]).toMatchObject({ rule });
 });
 
 test('amount evidence preserves signs/four places and does not use a year/date/duration/percentage as money', () => {

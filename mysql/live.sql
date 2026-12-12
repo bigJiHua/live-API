@@ -339,8 +339,10 @@ CREATE TABLE IF NOT EXISTS `card_log` (
   `operate_type` varchar(20) NOT NULL COMMENT '操作类型 新增/编辑/删除/还款',
   `operate_time` varchar(20) NOT NULL COMMENT '操作时间',
   `operate_ip` varchar(50) DEFAULT NULL COMMENT '操作IP',
+  `change_detail` json DEFAULT NULL COMMENT '字段变更明细JSON [{field,label,old,new}]',
   `is_deleted` tinyint(4) DEFAULT '0' COMMENT '是否删除',
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_user_card` (`user_id`,`card_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC COMMENT='卡片操作日志';
 
 -- --------------------------------------------------------
@@ -975,6 +977,8 @@ CREATE TABLE IF NOT EXISTS `ai_user_preference` (
   `thinking_enabled` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '思考能力开关（会话偏好优先于 env AI_THINKING）',
   `web_search_enabled` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '联网搜索开关（§3b 默认关：收费能力须显式开启）',
   `daily_provider_calls` INT UNSIGNED DEFAULT NULL COMMENT '本人每日模型调用额度；NULL=站点默认',
+  `max_provider_calls` INT UNSIGNED DEFAULT NULL COMMENT '本人每请求模型调用上限；1-20；NULL=站点默认',
+  `max_tool_calls` INT UNSIGNED DEFAULT NULL COMMENT '本人每请求工具尝试上限；1-50；NULL=站点默认',
   `max_usage_tokens` INT UNSIGNED DEFAULT NULL COMMENT '本人单轮累计 token 上限；NULL=站点默认',
   `max_output_tokens` VARCHAR(12) DEFAULT NULL COMMENT '本人每次输出上限；max 或整数；NULL=站点默认',
   `provider_timeout_ms` INT UNSIGNED DEFAULT NULL COMMENT '本人单次模型请求超时毫秒；NULL=站点默认',
@@ -1008,6 +1012,8 @@ CREATE TABLE IF NOT EXISTS `ai_chat_activity` (
 CREATE TABLE IF NOT EXISTS `ai_config` (
   `id` TINYINT UNSIGNED NOT NULL DEFAULT 1,
   `daily_provider_calls` INT UNSIGNED DEFAULT 10000 COMMENT 'AI_V3_DAILY_PROVIDER_CALLS 默认；NULL=env 缺省',
+  `max_provider_calls` INT UNSIGNED DEFAULT 5 COMMENT 'AI_V3_MAX_PROVIDER_CALLS 默认；1-20；NULL=env 缺省',
+  `max_tool_calls` INT UNSIGNED DEFAULT 8 COMMENT 'AI_V3_MAX_TOOL_CALLS 默认；1-50；NULL=env 缺省',
   `max_usage_tokens` INT UNSIGNED DEFAULT 1000000 COMMENT 'AI_V3_MAX_USAGE_TOKENS 默认；NULL=env 缺省',
   `max_output_tokens` VARCHAR(12) DEFAULT 'max' COMMENT 'AI_V3_MAX_OUTPUT_TOKENS 默认，max 或整数；NULL=env 缺省',
   `provider_timeout_ms` INT UNSIGNED DEFAULT 105000 COMMENT 'AI_PROVIDER_TIMEOUT_MS 默认；NULL=env 缺省',

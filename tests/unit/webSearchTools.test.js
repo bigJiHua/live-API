@@ -1,5 +1,5 @@
-const { createWebSearchTools, isWebSearchTool, validateWebSearchTool, webSearchDefinitions } = require('../../src/modules/ai/service/webSearchTools');
-const { createEgressPolicy } = require('../../src/modules/ai/service/egressPolicy');
+const { createWebSearchTools, isWebSearchTool, validateWebSearchTool, webSearchDefinitions } = require('../../src/modules/ai/service/search/webSearchTools');
+const { createEgressPolicy } = require('../../src/modules/ai/service/core/egressPolicy');
 const config = { searchEnabled: true, searchProvider: 'deepseek', searchBaseUrl: 'https://api.deepseek.com',
   searchApiKey: 'site-search-test-key', searchTimeoutMs: 10000, searchDailyLimit: 50 };
 const receipt = { results: [{ title: '公开来源', url: 'https://news.example.com/article', snippet: '公开内容 100元', date: '2026-11-12' }] };
